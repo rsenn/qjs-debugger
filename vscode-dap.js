@@ -37,6 +37,9 @@ export class DAPAdapter {
   #holding = false;
   #threadIds = new Map(); /* engine context id -> small DAP thread id */
   #engineIds = new Map(); /* ...and back */
+  #functions = new Map(); /* 'file\0function\0line' -> { id, filename, function, line, frame } for instruction addresses */
+  #functionById = new Map();
+  #instructionBreakpoints = [];
   #restarting = false; /* the old session is being torn down on purpose */
   #stoppedThread; /* engine id of the context of the last stop */
   /* what the client set, replayed into the new engine on restart */
@@ -154,6 +157,22 @@ export class DAPAdapter {
     return id;
   }
 
+  /** address of an instruction: 'f<n>:0x<offset>', n names the function (see #instructionRef) */
+  #address(fn, offset) {
+    return `f${fn.id}:0x${offset.toString(16)}`;
+  }
+
+  /** the function and offset an instruction reference (address or frame pc reference) stands for */
+  #instructionRef(ref) {
+    let m;
+    if((m = /^frame:(\d+):(\d+)$/.exec(ref ?? ''))) return { frame: +m[1], offset: +m[2] };
+    if((m = /^f(\d+):0x([0-9a-f]+)$/.exec(ref ?? ''))) {
+      const fn = this.#functionById.get(+m[1]);
+      if(fn) return { fn, frame: fn.frame, offset: parseInt(m[2], 16) };
+    }
+    throw new Error(`unknown instruction reference '${ref}'`);
+  }
+
   /** whether a request for `threadId` may use the stopped context: only that one has frames */
   #isStoppedThread(threadId) {
     if(threadId === undefined || this.#stoppedThread === undefined) return true;
@@ -255,6 +274,11 @@ export class DAPAdapter {
             supportsStepInTargetsRequest: true,
             supportsRestartRequest: true,
             supportsBreakpointLocationsRequest: true,
+            supportsDisassembleRequest: true,
+            supportsInstructionBreakpoints: true,
+            supportsReadMemoryRequest: true,
+            supportsWriteMemoryRequest: true,
+            supportsDataBreakpoints: true,
             supportsSetVariable: true,
             supportsSetExpression: true,
             supportsLoadedSourcesRequest: true,
@@ -420,6 +444,7 @@ export class DAPAdapter {
           const session = this.#requireSession();
           for(const [path, breakpoints] of this.#lineBreakpoints) await session.breakpoints(path, breakpoints);
           if(this.#functionBreakpoints.length) session.functionBreakpoints(this.#functionBreakpoints);
+          if(this.#instructionBreakpoints.length) session.sendMessage({ type: 'instructionBreakpoints', breakpoints: this.#instructionBreakpoints });
           if(this.#exceptions[0]) await session.stopOnException(this.#exceptions[0], this.#exceptions[1]);
           this.response(request, {});
           await this.onConfigurationDone({});
@@ -439,12 +464,13 @@ export class DAPAdapter {
           }
           const frames = (await this.#requireSession().request('stackTrace', args)).body;
           this.response(request, {
-            stackFrames: frames.map(({ id, name, filename, line, column }) => ({
+            stackFrames: frames.map(({ id, name, filename, line, column, pc }) => ({
               id,
               name,
               line,
               column: column || 0,
               source: this.#source(filename),
+              ...(pc === undefined ? {} : { instructionPointerReference: `frame:${id}:${pc}` }),
             })),
             totalFrames: frames.length,
           });
@@ -463,9 +489,108 @@ export class DAPAdapter {
           break;
         }
 
-        case 'variables':
-          this.response(request, { variables: (await this.#requireSession().request('variables', args)).body });
+        case 'variables': {
+          const variables = (await this.#requireSession().request('variables', args)).body;
+          /* DAP memory references are strings */
+          this.response(request, { variables: variables.map(v => (v.memoryReference === undefined ? v : { ...v, memoryReference: String(v.memoryReference) })) });
           break;
+        }
+
+        case 'readMemory': {
+          const body = await this.#checked('readMemory', { memoryReference: +args.memoryReference, offset: args.offset ?? 0, count: args.count });
+          this.response(request, { address: `0x${body.offset.toString(16)}`, data: body.data, unreadableBytes: body.unreadableBytes });
+          break;
+        }
+
+        case 'writeMemory': {
+          const body = await this.#checked('writeMemory', { memoryReference: +args.memoryReference, offset: args.offset ?? 0, data: args.data });
+          this.response(request, { offset: 0, bytesWritten: body.bytesWritten });
+          break;
+        }
+
+        case 'dataBreakpointInfo': {
+          if(!(args.variablesReference > 0)) {
+            this.response(request, { dataId: null, description: 'only properties of objects and the global scope can be watched' });
+            break;
+          }
+          const body = await this.#checked('dataBreakpointInfo', { variablesReference: args.variablesReference, name: args.name });
+          this.response(request, { dataId: body.dataId ?? null, description: body.description, accessTypes: body.accessTypes, canPersist: !!body.canPersist });
+          break;
+        }
+
+        case 'setDataBreakpoints': {
+          const breakpoints = (args.breakpoints ?? []).map(b => ({ dataId: b.dataId, ...(b.condition ? { condition: b.condition } : {}), ...(b.hitCondition ? { hitCondition: b.hitCondition } : {}) }));
+          const result = (await this.#requireSession().request('setDataBreakpoints', { breakpoints })).body ?? [];
+          this.response(request, { breakpoints: breakpoints.map((_, i) => ({ verified: !!result[i]?.verified, ...(result[i]?.message ? { message: result[i].message } : {}) })) });
+          break;
+        }
+
+        /* a window of the function's instructions around the reference (a frame's pc or an earlier address) */
+        case 'disassemble': {
+          const ref = this.#instructionRef(args.memoryReference);
+          const body = await this.#checked('disassemble', { frameId: ref.frame });
+          if(!Array.isArray(body.instructions)) throw new Error('no disassembly for a native frame');
+
+          const key = [body.filename, body.name, body.line].join('\0');
+          let fn = this.#functions.get(key);
+          if(!fn) {
+            fn = { id: this.#functions.size + 1, filename: body.filename, function: body.name, line: body.line };
+            this.#functions.set(key, fn);
+            this.#functionById.set(fn.id, fn);
+          }
+          fn.frame = ref.frame;
+
+          const list = body.instructions;
+          const anchor = ref.offset + (args.offset ?? 0);
+          let at = list.findIndex(i => i.offset >= anchor);
+          if(at < 0) at = list.length;
+          else if(list[at].offset > anchor && at > 0) at--;
+          const start = at + (args.instructionOffset ?? 0);
+          const count = args.instructionCount ?? list.length;
+          const instructions = [];
+          for(let i = start; i < start + count; i++) {
+            const ins = list[i];
+            instructions.push(
+              ins
+                ? { address: this.#address(fn, ins.offset), instructionBytes: ins.bytes, instruction: ins.instruction, ...(ins.line ? { line: ins.line } : {}), ...(body.filename ? { location: this.#source(body.filename) } : {}) }
+                : { address: '0x0', instruction: '??', presentationHint: 'invalid' },
+            );
+          }
+          this.response(request, { instructions });
+          break;
+        }
+
+        case 'setInstructionBreakpoints': {
+          const records = [];
+          const breakpoints = [];
+          for(const b of args.breakpoints ?? []) {
+            let ref;
+            try {
+              ref = this.#instructionRef(b.instructionReference);
+            } catch(e) {
+              breakpoints.push({ verified: false, message: e.message });
+              continue;
+            }
+            if(!ref.fn) {
+              breakpoints.push({ verified: false, message: 'set it on an address from a disassembly' });
+              continue;
+            }
+            const offset = ref.offset + (b.offset ?? 0);
+            records.push({
+              filename: ref.fn.filename,
+              function: ref.fn.function,
+              line: ref.fn.line,
+              offset,
+              ...(b.condition ? { condition: b.condition } : {}),
+              ...(b.hitCondition ? { hitCondition: b.hitCondition } : {}),
+            });
+            breakpoints.push({ verified: true, instructionReference: this.#address(ref.fn, offset) });
+          }
+          this.#instructionBreakpoints = records;
+          this.#requireSession().sendMessage({ type: 'instructionBreakpoints', breakpoints: records });
+          this.response(request, { breakpoints });
+          break;
+        }
 
         case 'completions': {
           const expression = args.text.slice(0, -1);

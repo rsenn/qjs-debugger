@@ -100,6 +100,8 @@ the numeric identity of the stopped context (as in `threads`). Reasons:
 | `function breakpoint` | entry of a function with a function breakpoint |
 | `exception` | a throw, depending on `stopOnException` |
 | `pause` | answer to the `pause` request |
+| `instruction breakpoint` | an instruction breakpoint (5.4) |
+| `data breakpoint` | a watched property changed (5.5) |
 | `step` | end of `next` or `stepOut` |
 | `stepIn` | end of `stepIn` (also `stepIn` with `targetId`) |
 
@@ -165,6 +167,36 @@ caller; with none, it stops where the exception leaves the outermost bytecode fr
 **not** the throw site (the stack of the throw is in `exceptionInfo`). Limits: a throw in an
 async function counts as uncaught; an exception inside `try`/`finally` counts as caught.
 
+### 5.4 Instruction breakpoints
+
+```json
+{"type":"instructionBreakpoints",
+ "breakpoints":[{"filename":"/w/t.js","function":"f","line":1,"offset":23,"hitCondition":"2"}]}
+```
+
+A breakpoint at a bytecode offset of one function (see `disassemble`). Replaces the whole list.
+The engine stops before the instruction at `offset` runs, in the function whose file name, name
+and first line match (`disassemble` returns exactly these three); a key that is left out is not
+compared. `condition` and `hitCondition` work as for line breakpoints; counters are carried over
+by `filename`, `function` and `offset`. Stop reason `instruction breakpoint`. Unlike line
+breakpoints these also fire inside the line a `continue` or step started on, so several
+instruction breakpoints on one line work.
+
+### 5.5 Data breakpoints
+
+A data breakpoint watches one own property of an object (or one global variable) and stops when
+its value changes, is added or is deleted. Setting one takes two requests, `dataBreakpointInfo`
+and `setDataBreakpoints` (6.5).
+
+The engine does not hook the property write paths. While a watch is active the per-opcode check
+compares the property with a snapshot, which catches every kind of write (including native code)
+at the cost of a lookup per opcode, and nothing when no watch is set. So the stop is reported
+before the next opcode after the write (usually the next line), not inside the writing
+instruction; a value changed and put back between two checks is not seen; only data properties of
+ordinary objects and arrays can be watched, not accessors, proxies, typed array elements or lazily
+initialized built-in properties; locals of a frame cannot be watched. A watch keeps its object
+alive until it is replaced. Stop reason `data breakpoint`.
+
 ## 6. Requests
 
 Valid only while the engine is stopped. `frameId` is the index in the `stackTrace` list (0 is
@@ -186,9 +218,9 @@ All answer with an empty response and resume the program.
 
 | command | args | answer |
 | --- | --- | --- |
-| `stackTrace` | none | frames `[{id,name,filename,line}]`, top first. Native frames: name `(native)`, no filename |
+| `stackTrace` | none | frames `[{id,name,filename,line,pc}]`, top first (`pc` is the bytecode offset being executed, or of the call in progress). Native frames: name `(native)`, no filename |
 | `scopes` | `{frameId}` | `[{name,reference,expensive}]`: `Local` (`(frame<<2)+1`), `Closure` (`+2`), `Global` (`+0`, expensive). References below `stackDepth<<2` denote these scopes |
-| `variables` | `{variablesReference,filter?,start?,count?}` | `[{name,value,type,variablesReference,indexedVariables?}]`. `type`: `string integer float boolean null undefined object`. An object has a reference > 0; arrays have `indexedVariables` and the value `Array (n)`. Only filter `indexed` (with `start`,`count`) is supported, any other returns all own string and symbol properties. References are valid only until the program resumes |
+| `variables` | `{variablesReference,filter?,start?,count?}` | `[{name,value,type,variablesReference,indexedVariables?}]`. `type`: `string integer float boolean null undefined object`. An object has a reference > 0; arrays have `indexedVariables` and the value `Array (n)`. Only filter `indexed` (with `start`,`count`) is supported, any other returns all own string and symbol properties. An entry for an ArrayBuffer, SharedArrayBuffer, typed array or DataView also has `memoryReference` (a number, equal to its `variablesReference`). References are valid only until the program resumes |
 | `evaluate` | `{frameId,expression}` | `{result,type,variablesReference}`. A thrown exception is returned as the result value, not as an error |
 | `setVariable` | `{variablesReference,name,value,frameId?}` | `{value,type,variablesReference}` or `{error}` |
 | `setExpression` | `{frameId,expression,value}` | like `setVariable` |
@@ -225,12 +257,26 @@ cannot be assigned. `setExpression` evaluates `(expression) = (value)`.
 | `breakpointLocations` | `{path,line,endLine?}` | `[{line}]`: lines in the range that have code, from the functions known for that file (frames, modules and their nested functions). Code of a finished top level script is not known, so the answer can be empty |
 | `threads` | none | `[{id,name,stopped}]`, one per JSContext. The runtime has one stack, so only the stopped context has frames |
 
+### 6.5 Low level
+
+| command | args | answer |
+| --- | --- | --- |
+| `disassemble` | `{frameId}` | the whole function of that frame: `{name,filename,line,current,instructions:[{offset,line,bytes,instruction}]}`. `current` is the offset being executed (frame 0) or of the call in progress, -1 if unknown. `instruction` is the opcode with its operands (jump targets are absolute offsets, atoms, locals, arguments and closure variables are named), `bytes` the first 10 bytes in hex. A native frame answers an object without `name` and instructions |
+| `readMemory` | `{memoryReference,offset?,count}` | `{offset,size,data,unreadableBytes}` (`data` base64, `size` the length of the region, `unreadableBytes` the part of `count` beyond its end) or `{error}` (unknown reference, detached buffer) |
+| `writeMemory` | `{memoryReference,offset?,data}` | `{bytesWritten}` or `{error}`; a write that does not fit in the region is refused as a whole |
+| `dataBreakpointInfo` | `{variablesReference,name}` | `{dataId,description,accessTypes:["write"],canPersist:false}`, or `dataId:null` with a `description` of the reason. `variablesReference` is the Global scope or an object reference. The `dataId` (a string) is valid until the program resumes, unless `setDataBreakpoints` made it active |
+| `setDataBreakpoints` | `{breakpoints:[{dataId,condition?,hitCondition?}]}` | `[{verified,message?}]`, one per entry. Replaces the active set. Active ids keep their `dataId` across resumes, so a client adds a watch by sending the old ids and the new one |
+
+Memory references denote the bytes of the buffer, the viewed range of a typed array or the
+range of a DataView, and are valid only until the program resumes.
+
 ## 7. Not implemented in the engine
 
 - `gotoTargets` / `goto`: the interpreter keeps the pc in a local and the stack depth at a jump
   target is not known at run time; a jump could corrupt the stack.
 - `restartFrame`: would need unwinding the C stack of nested calls.
-- `disassemble`, instruction breakpoints, `readMemory` / `writeMemory`, data breakpoints.
+- stepping by instruction (`granularity` `instruction`): `next` and `stepIn` step by line.
+- watching frame locals: data breakpoints need an object to look at.
 - `module` and `loadedSource` events: clients re-request the lists.
 
 ## 8. Example session
@@ -265,6 +311,10 @@ cannot be assigned. `setExpression` evaluates `(expression) = (value)`.
 | `stepInTargets`, `stepIn` (`targetId`) | `stepInTargets`, `stepIn` with `targetId` |
 | `breakpointLocations` | `breakpointLocations`; an empty or failed answer falls back to the requested line |
 | `continue`, `next`, `stepIn`, `stepOut`, `pause` | the requests of the same name |
+| `disassemble` | `disassemble` for the frame behind the reference, cut to `instructionOffset`/`instructionCount` (padded with `invalid` entries). A frame carries `instructionPointerReference` `frame:<id>:<pc>`; an instruction address is `f<n>:0x<offset>`, `n` naming the function (file, name, first line) |
+| `setInstructionBreakpoints` | `instructionBreakpoints` message; the reference must be an address from a disassembly |
+| `readMemory`, `writeMemory` | the requests of the same name; `memoryReference` is a string on the DAP side, data is base64 on both |
+| `dataBreakpointInfo`, `setDataBreakpoints` | the requests of the same name |
 | `restart` | adapter only (launch mode): kill, relaunch, replay line, function and exception breakpoints; attach modes answer an error |
 | `output` events | adapter only: stdout/stderr of the spawned debuggee |
 | `attach` with a pid | adapter only: send the signal, read the port from the process, connect |
@@ -275,4 +325,5 @@ Capabilities advertised by `initialize`: `supportsConfigurationDoneRequest`,
 `supportsStepInTargetsRequest`, `supportsBreakpointLocationsRequest`, `supportsSetVariable`,
 `supportsSetExpression`, `supportsLoadedSourcesRequest`, `supportsModulesRequest`,
 `supportsRestartRequest`, `supportsCompletionsRequest`, `supportsEvaluateForHovers`,
-`supportsTerminateRequest`.
+`supportsTerminateRequest`, `supportsDisassembleRequest`, `supportsInstructionBreakpoints`,
+`supportsReadMemoryRequest`, `supportsWriteMemoryRequest`, `supportsDataBreakpoints`.

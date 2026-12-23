@@ -4,7 +4,7 @@
  * qjsm test/dap-features.js [interpreter]   # needs an engine with patches 011 and 012
  * ```
  *
- * Needs an engine with patches 011-014. Each case launches test/cases/features.js, sets one kind of breakpoint, and
+ * Needs an engine with patches 011-014 and the group 4 commit (disassemble, memory, data and instruction breakpoints). Each case launches test/cases/features.js, sets one kind of breakpoint, and
  * lists the `i` seen at every stop.
  */
 import { spawn } from 'child_process';
@@ -275,6 +275,76 @@ check('stepIn with targetId enters the second callee', tg?.stepReason == 'stepIn
   const rs = await request('restart', {});
   const second = await waitAny('stopped', 'terminated');
   check('restart relaunches and the breakpoint fires again', rs.success && first.body.reason == 'breakpoint' && second.event == 'stopped' && second.body.reason == 'breakpoint', JSON.stringify([rs, second]).slice(0, 300));
+  await request('disconnect');
+  child.kill();
+}
+
+/* group 4: disassemble, instruction breakpoints, memory, data breakpoints */
+{
+  const lowlevel = join(here, 'cases', 'lowlevel.js');
+  start();
+  const init = await request('initialize', { adapterID: 'qjs', linesStartAt1: true, columnsStartAt1: true });
+  const c = init.body;
+  check('group 4 capabilities', c.supportsDisassembleRequest && c.supportsInstructionBreakpoints && c.supportsReadMemoryRequest && c.supportsWriteMemoryRequest && c.supportsDataBreakpoints, JSON.stringify(c));
+  await request('launch', { program: lowlevel, interpreter, stopOnEntry: false });
+  await waitEvent('initialized');
+  await request('setBreakpoints', { source: { path: lowlevel }, breakpoints: [{ line: 10 }] });
+  await request('configurationDone');
+  const first = await waitEvent('stopped');
+  const tid = first.body.threadId;
+  const frame = (await request('stackTrace', { threadId: tid })).body.stackFrames[0];
+  check('stack frame has an instructionPointerReference', typeof frame.instructionPointerReference == 'string', JSON.stringify(frame));
+
+  const dis = await request('disassemble', { memoryReference: frame.instructionPointerReference, instructionOffset: 0, instructionCount: 5 });
+  const ins = dis.body?.instructions;
+  check('disassemble window', dis.success && ins.length == 5 && ins.every(i => i.address && i.instruction && i.instructionBytes), JSON.stringify(dis).slice(0, 300));
+  const padded = (await request('disassemble', { memoryReference: frame.instructionPointerReference, instructionOffset: -3, instructionCount: 5 })).body?.instructions;
+  check('disassemble pads before the start', padded?.length == 5 && padded[0].presentationHint == 'invalid' && padded[3].presentationHint != 'invalid', JSON.stringify(padded?.map(i => i.address)));
+
+  /* memory of buf, through the global scope */
+  const scopes = (await request('scopes', { frameId: frame.id })).body.scopes;
+  const globalScope = scopes.find(s => /global/i.test(s.name));
+  const globals = (await request('variables', { variablesReference: globalScope.variablesReference })).body.variables;
+  const buf = globals.find(v => v.name == 'buf');
+  const cfg = globals.find(v => v.name == 'cfg');
+  check('typed array variable has a memoryReference', typeof buf?.memoryReference == 'string', JSON.stringify(buf));
+  const hex = b64 => [...atob(b64)].map(ch => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+  const rm = await request('readMemory', { memoryReference: buf.memoryReference, offset: 0, count: 4 });
+  check('readMemory', rm.success && hex(rm.body.data) == '01020304', JSON.stringify(rm));
+  const wm = await request('writeMemory', { memoryReference: buf.memoryReference, offset: 2, data: btoa('\x07\x08') });
+  const rm2 = await request('readMemory', { memoryReference: buf.memoryReference, offset: 0, count: 4 });
+  check('writeMemory', wm.success && wm.body.bytesWritten == 2 && hex(rm2.body.data) == '01020708', JSON.stringify([wm, rm2]));
+  const oob = await request('writeMemory', { memoryReference: buf.memoryReference, offset: 3, data: btoa('\x07\x08') });
+  check('writeMemory out of bounds is an error', oob.success === false, JSON.stringify(oob));
+
+  /* data breakpoint on cfg.count: stops after the write, the next line */
+  const info = await request('dataBreakpointInfo', { variablesReference: cfg.variablesReference, name: 'count' });
+  check('dataBreakpointInfo', info.success && typeof info.body.dataId == 'string' && info.body.accessTypes?.includes('write'), JSON.stringify(info));
+  const bad = await request('dataBreakpointInfo', { variablesReference: 0, name: 't' });
+  check('dataBreakpointInfo refuses a non-property', bad.body?.dataId === null && bad.body.description, JSON.stringify(bad));
+  const sd = await request('setDataBreakpoints', { breakpoints: [{ dataId: info.body.dataId }] });
+  check('setDataBreakpoints', sd.success && sd.body.breakpoints[0].verified, JSON.stringify(sd));
+  await request('continue', { threadId: tid });
+  const dstop = await waitEvent('stopped');
+  const dv = await request('evaluate', { expression: 'cfg.count', frameId: 0, context: 'repl' });
+  check('data breakpoint stop', dstop.body.reason == 'data breakpoint' && dv.body?.result == '5', JSON.stringify([dstop.body, dv.body]));
+  await request('setDataBreakpoints', { breakpoints: [] });
+
+  /* instruction breakpoint on the 'add' of `t += i` in f */
+  await request('setBreakpoints', { source: { path: lowlevel }, breakpoints: [] });
+  await request('setFunctionBreakpoints', { breakpoints: [{ name: 'f' }] });
+  await request('continue', { threadId: tid });
+  const fstop = await waitEvent('stopped');
+  await request('setFunctionBreakpoints', { breakpoints: [] });
+  const ffr = (await request('stackTrace', { threadId: tid })).body.stackFrames[0];
+  const fdis = (await request('disassemble', { memoryReference: ffr.instructionPointerReference })).body?.instructions ?? [];
+  const add = fdis.find(i => /^add/.test(i.instruction));
+  const sib = await request('setInstructionBreakpoints', { breakpoints: [{ instructionReference: add?.address }] });
+  check('setInstructionBreakpoints', fstop.body.reason == 'function breakpoint' && sib.success && sib.body.breakpoints[0].verified, JSON.stringify([fstop.body, sib]).slice(0, 300));
+  await request('continue', { threadId: tid });
+  const istop = await waitEvent('stopped');
+  const itop = (await request('stackTrace', { threadId: tid })).body.stackFrames[0];
+  check('instruction breakpoint stop', istop.body.reason == 'instruction breakpoint' && itop.name == 'f', JSON.stringify([istop.body, itop.name]));
   await request('disconnect');
   child.kill();
 }
