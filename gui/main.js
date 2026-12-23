@@ -458,7 +458,7 @@ class GuiApp {
           else if(row) app.source.show(app.dbg.engineName(row.path), 1);
         } else if(content.source && contains(content.source, x, y)) {
           const line = app.source.gutterHit(content.source, x, y);
-          if(line != null && app.source.file) app.dbg.toggleBreakpoint(app.source.file, line);
+          if(line != null && app.source.file) app.dbg.toggleBreakpoint(app.source.file, line, { trace: app.shiftHeld() });
         } else if(content.stack && contains(content.stack, x, y)) {
           app.selectFrame(app.stack.rowAt(app, content.stack, x, y));
         } else if(content.vars && contains(content.vars, x, y)) {
@@ -528,6 +528,15 @@ class GuiApp {
       return this.window.framebufferSize.width / this.window.size.width || 1;
     } catch(e) {
       return 1;
+    }
+  }
+
+  /** Shift state of a mouse click (the callback carries no mods) */
+  shiftHeld() {
+    try {
+      return this.window.getKey(340 /* left shift */) == PRESS || this.window.getKey(344 /* right shift */) == PRESS;
+    } catch(e) {
+      return false;
     }
   }
 

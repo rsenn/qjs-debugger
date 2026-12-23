@@ -96,7 +96,7 @@ from 'qjs-debugger'` gives the same model as a library (see
     printf 'break d.js:3\nrun\nprint a\ncontinue\n' | qjsm-debugger --json d.js
 
 In the GUI the same engine/session is driven by clicks: the gutter
-toggles breakpoints, the source tree on the left (Ctrl-B hides it)
+toggles breakpoints (Shift-click: a tracepoint), the source tree on the left (Ctrl-B hides it)
 opens other sources for setting breakpoints, stack rows select frames, `+`
 rows expand objects, the watches pane adds/removes expressions, and the
 console's `(qjs-dbg)` prompt accepts every REPL command with completion.

@@ -1072,17 +1072,17 @@ export class Debugger {
     return { watchpoint: { num: w.num, expr: w.expr } };
   }
 
-  /** Add or remove a breakpoint at file:line (GUI gutter click). */
-  toggleBreakpoint(file, line) {
+  /** Add or remove a breakpoint, or with `trace` a tracepoint, at file:line (GUI gutter click); any kind there is removed. */
+  toggleBreakpoint(file, line, { trace = false } = {}) {
     const i = this.breakpoints.findIndex(b => b.file == file && b.line == line);
 
     if(i >= 0) {
       const [bp] = this.breakpoints.splice(i, 1);
-      this.print(`Deleted breakpoint ${bp.num}`);
+      this.print(`Deleted ${bp.trace ? 'tracepoint' : 'breakpoint'} ${bp.num}`);
     } else {
-      const bp = { num: this.nextBpNum++, file, line, spec: `${file}:${line}` };
+      const bp = { num: this.nextBpNum++, file, line, spec: `${file}:${line}`, ...(trace ? { trace: true } : {}) };
       this.breakpoints.push(bp);
-      this.print(`Breakpoint ${bp.num} at ${bp.file}:${bp.line}`);
+      this.print(`${trace ? 'Tracepoint' : 'Breakpoint'} ${bp.num} at ${bp.file}:${bp.line}`);
     }
 
     this.#sendBreakpoints(file);

@@ -80,8 +80,9 @@ Panes must never await. On every stop the controller builds a
       widgets.js       im-mode primitives: panel, textRow, button,
                        scrollbar, hitTest — shared by all panes
       source-pane.js   source text w/ line numbers, current-line highlight,
-                       breakpoint gutter (click toggles), wheel scrolling,
-                       auto-centers on the stop line
+                       breakpoint gutter (click toggles; Shift-click
+                       toggles a tracepoint, a hollow blue square),
+                       wheel scrolling, auto-centers on the stop line
       tree-pane.js     source tree on the left (root = cwd, lazy readdir):
                        click a directory to expand, a file to open it in
                        the source pane. Ctrl-B or the `<` in its title

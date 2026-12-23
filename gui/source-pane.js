@@ -136,7 +136,9 @@ export class SourcePane {
 
     const f = dbg.stack[dbg.currentFrame];
     const stopLine = f?.filename == this.file ? f.line : -1;
-    const bpLines = new Set(dbg.breakpoints.filter(b => b.file == this.file).map(b => b.line));
+    const here = dbg.breakpoints.filter(b => b.file == this.file);
+    const bpLines = new Set(here.map(b => b.line));
+    const traceLines = new Set(here.filter(b => b.trace).map(b => b.line));
 
     const numW = Math.ceil(String(this.#lines.length).length * metrics.charW);
     const textX = rect.x + GUTTER_DOT + numW + 2 * pad;
@@ -145,7 +147,14 @@ export class SourcePane {
     for(let n = this.#top; n < this.#top + this.#rows && n <= this.#lines.length; n++, y += rowH) {
       if(n == stopLine) fillRect(vg, rect.x, y - 1, rect.w, rowH, colors.currentLine);
 
-      if(bpLines.has(n)) fillRect(vg, rect.x + 2, y + Math.floor((FONT_SIZE - 7) / 2), 7, 7, colors.breakpoint);
+      if(bpLines.has(n)) {
+        const dotY = y + Math.floor((FONT_SIZE - 7) / 2);
+        /* a tracepoint is a hollow square in the trace colour, a breakpoint a filled one */
+        if(traceLines.has(n)) {
+          fillRect(vg, rect.x + 2, dotY, 7, 7, colors.trace);
+          fillRect(vg, rect.x + 4, dotY + 2, 3, 3, colors.panel);
+        } else fillRect(vg, rect.x + 2, dotY, 7, 7, colors.breakpoint);
+      }
 
       text(vg, rect.x + GUTTER_DOT + pad, y, String(n).padStart(String(this.#lines.length).length), n == stopLine ? colors.accent : colors.dim);
       if(n == stopLine) text(vg, rect.x + 2, y, '>', colors.accent);

@@ -69,6 +69,7 @@ export const colors = {
   stopped: RGB(120, 210, 120),
   exited: RGB(160, 160, 160),
   breakpoint: RGB(220, 80, 80),
+  trace: RGB(80, 170, 230),
   currentLine: RGB(50, 60, 40),
 };
 

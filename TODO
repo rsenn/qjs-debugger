@@ -15,4 +15,3 @@
 - browser client (examples/browser): no source tree yet; the native GUI has one (gui/tree-pane.js: all/imports views, sort toggle).
 - breakpoint file names: `Debugger.engineName()` maps a relative FILE:LINE to the absolute module name the engine uses;
   still missing is a test/cases entry that breaks in an imported module by relative path.
-- logpoints in the GUI: tracepoints work through `trace` in the console pane; a gutter gesture (e.g. shift-click) is missing.
