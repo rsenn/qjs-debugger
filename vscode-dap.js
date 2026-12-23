@@ -185,7 +185,15 @@ export class DAPAdapter {
             supportsCompletionsRequest: true,
             completionTriggerCharacters: ['.', '['],
             supportsTerminateRequest: true,
-            exceptionBreakpointFilters: [{ filter: 'exceptions', label: 'All Exceptions' }],
+            supportsConditionalBreakpoints: true,
+            supportsHitConditionalBreakpoints: true,
+            supportsFunctionBreakpoints: true,
+            supportsExceptionInfoRequest: true,
+            supportsExceptionOptionsRequest: true,
+            exceptionBreakpointFilters: [
+              { filter: 'exceptions', label: 'All Exceptions' },
+              { filter: 'uncaught', label: 'Uncaught Exceptions' },
+            ],
           });
           break;
 
@@ -224,21 +232,50 @@ export class DAPAdapter {
 
         case 'setBreakpoints': {
           const path = args.source?.path;
-          const breakpoints = (args.breakpoints ?? []).map(b => ({ line: b.line, column: b.column }));
+          const breakpoints = (args.breakpoints ?? []).map(b => ({
+            line: b.line,
+            column: b.column,
+            ...(b.condition ? { condition: b.condition } : {}),
+            ...(b.hitCondition ? { hitCondition: b.hitCondition } : {}),
+          }));
           if(path) {
             const logs = new Map((args.breakpoints ?? []).filter(b => b.logMessage != null).map(b => [b.line, b.logMessage]));
             if(logs.size) this.#logpoints.set(path, logs);
             else this.#logpoints.delete(path);
             await this.#requireSession().breakpoints(path, breakpoints);
           }
-          this.response(request, { breakpoints: breakpoints.map(b => ({ ...b, verified: true })) });
+          this.response(request, { breakpoints: breakpoints.map(b => ({ line: b.line, column: b.column, verified: true })) });
           break;
         }
 
-        case 'setExceptionBreakpoints':
-          await this.#requireSession().stopOnException((args.filters ?? []).length > 0);
+        /* the whole list at once; the engine cannot tell if the function is loaded yet, so all verified */
+        case 'setFunctionBreakpoints': {
+          const breakpoints = (args.breakpoints ?? []).map(b => ({
+            name: b.name,
+            ...(b.condition ? { condition: b.condition } : {}),
+            ...(b.hitCondition ? { hitCondition: b.hitCondition } : {}),
+          }));
+          this.#requireSession().functionBreakpoints(breakpoints);
+          this.response(request, { breakpoints: breakpoints.map(() => ({ verified: true })) });
+          break;
+        }
+
+        case 'setExceptionBreakpoints': {
+          /* filters and exceptionOptions both pick a mode; the widest wins: all > uncaught > off */
+          const modes = (args.filters ?? []).map(f => (f == 'uncaught' ? 'unhandled' : 'always'));
+          for(const o of args.exceptionOptions ?? []) modes.push(o.breakMode);
+          const all = modes.includes('always');
+          const uncaught = !all && (modes.includes('unhandled') || modes.includes('userUnhandled'));
+          await this.#requireSession().stopOnException(all || uncaught, uncaught);
           this.response(request, {});
           break;
+        }
+
+        case 'exceptionInfo': {
+          const info = await this.#requireSession().exceptionInfo();
+          this.response(request, { exceptionId: info.exceptionId, description: info.description, breakMode: info.breakMode, details: info.details });
+          break;
+        }
 
         case 'stackTrace': {
           const frames = (await this.#requireSession().request('stackTrace', args)).body;

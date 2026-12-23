@@ -170,6 +170,13 @@ or package and install it:
 * **QuickJS: Attach (listen)** — listens at `address` for an engine to
   connect out (`QUICKJS_DEBUG_ADDRESS`); nothing is spawned.
 
+The adapter supports conditional breakpoints (`condition`), hit counts
+(`hitCondition`: `N`, `==N`, `>N`, `>=N`, `<N`, `<=N`, `%N`), function
+breakpoints (`setFunctionBreakpoints`; `A.b` matches a function `b`), the
+exception filters `exceptions` (all) and `uncaught` (only where the exception
+escapes the outermost frame), `exceptionOptions` break modes and
+`exceptionInfo`. These need an engine with the quickjs patches 011 and 012.
+
 See `configurationAttributes` in `package.json` for the full set of
 launch/attach fields (`interpreter`, `cwd`, `transport`, `stopOnEntry`, …).
 

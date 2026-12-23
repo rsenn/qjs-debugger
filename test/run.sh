@@ -74,6 +74,7 @@ rm -f "$here/pid.dbg"
 
 # DAP adapter and server mode
 if timeout 60 qjsm "$here/dap-client.js" "$interp" > /dev/null; then check dap ok; else check dap bad "(run: qjsm test/dap-client.js)"; fi
+if timeout 150 qjsm "$here/dap-features.js" "$interp" > /dev/null; then check dap-features ok; else check dap-features bad "(run: qjsm test/dap-features.js; needs an engine with patches 011 and 012)"; fi
 if python3 -c 'import websockets' 2>/dev/null; then
   if timeout 60 python3 "$here/server-client.py" "$interp" > /dev/null; then check server ok; else check server bad "(run: python3 test/server-client.py)"; fi
   if timeout 60 python3 "$here/server-drop.py" "$interp" > /dev/null; then check server-drop ok; else check server-drop bad "(run: python3 test/server-drop.py)"; fi

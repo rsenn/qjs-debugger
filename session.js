@@ -190,8 +190,19 @@ export class DebugSession {
     return this.request('pause');
   }
 
-  stopOnException(stopOnException = true) {
-    return this.sendMessage({ type: 'stopOnException', stopOnException });
+  /** uncaughtOnly: stop only where the exception escapes the outermost frame (engine patch 011) */
+  stopOnException(stopOnException = true, uncaughtOnly = false) {
+    return this.sendMessage({ type: 'stopOnException', stopOnException, ...(uncaughtOnly ? { uncaughtOnly: true } : {}) });
+  }
+
+  /** the thrown value of the current exception stop: { breakMode, exceptionId, description, details } */
+  async exceptionInfo() {
+    return (await this.request('exceptionInfo')).body;
+  }
+
+  /** replace the whole function-breakpoint list: [{ name, condition?, hitCondition? }] (engine patch 012) */
+  functionBreakpoints(breakpoints) {
+    return this.sendMessage({ type: 'functionBreakpoints', breakpoints });
   }
 
   /**
