@@ -188,8 +188,7 @@ function onOutput(channel, text) {
   outputEl.scrollTop = outputEl.scrollHeight;
 }
 
-/* file tabs: the main program, every file the debuggee stopped in or you opened,
-   plus a picker with all the scripts the debugger knows about */
+/* file tabs: the main program, every file the debuggee stopped in or you opened */
 const openTabs = [];
 let program = null;
 let sources = [];
@@ -211,13 +210,7 @@ function renderTabs() {
     tabsEl.appendChild(tab);
   }
 
-  const picker = document.createElement('select');
-  picker.id = 'filePicker';
-  picker.title = 'Open a source file';
-  picker.add(new Option('Open file…', ''));
-  for(const f of new Set([program, ...sources].filter(Boolean))) picker.add(new Option(f === program ? `${f}  (main)` : f, f));
-  picker.addEventListener('change', () => picker.value && openFile(picker.value));
-  tabsEl.appendChild(picker);
+  renderTree();
 }
 
 /* one fetch per file at a time; an empty or failed answer is shown but not cached */
@@ -286,6 +279,145 @@ async function showSource(filename, line) {
   sourceEl.querySelector('.current')?.scrollIntoView({ block: 'center' });
 }
 
+/* source tree on the left: `all` is the debuggee's working directory (GET /tree, one
+   directory per request, lazily), `imports` the files reachable from the program by imports
+   (the `sources` of the state event). Retracts to a strip; the border drags. */
+const treeEl = document.getElementById('tree');
+const treeBody = document.getElementById('treeBody');
+const treeState = { mode: 'all', sorted: true, root: null, open: new Set(), dirs: new Map() };
+
+const absOf = f => (f.startsWith('/') || !treeState.root ? f : `${treeState.root}/${f.replace(/^\.\//, '')}`);
+const relOf = f => (treeState.root && f.startsWith(treeState.root + '/') ? f.slice(treeState.root.length + 1) : f);
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+/* the name the engine knows a file by: the entry script as given, the rest absolute */
+const engineName = abs => (program && absOf(program) === abs ? program : abs);
+
+/* one request per directory; the answer is cached until the directory is collapsed */
+async function loadDir(path) {
+  if(treeState.dirs.has(path)) return;
+  treeState.dirs.set(path, null);
+
+  try {
+    const res = await fetch(`/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`);
+    const body = await res.json();
+    if(!res.ok) throw new Error(body.error);
+    if(!treeState.root) {
+      treeState.root = body.root;
+      treeState.open.add(body.root);
+    }
+    treeState.dirs.set(body.path, body.entries.map(e => ({ ...e, path: `${body.path}/${e.name}` })));
+  } catch(e) {
+    treeState.dirs.set(path, []);
+  }
+
+  renderTree();
+}
+
+function treeRows() {
+  const rows = [];
+
+  if(treeState.mode == 'imports') {
+    for(const f of new Set([program, ...sources].filter(Boolean))) rows.push({ name: relOf(absOf(f)), path: absOf(f), file: f, depth: 0 });
+    return treeState.sorted ? rows.sort(byName) : rows;
+  }
+
+  const walk = (dir, depth) => {
+    const list = treeState.dirs.get(dir);
+    if(!list) return;
+
+    for(const e of treeState.sorted ? [...list].sort((a, b) => b.dir - a.dir || byName(a, b)) : list) {
+      const open = e.dir && treeState.open.has(e.path);
+      rows.push({ ...e, depth, open });
+      if(open) {
+        if(!treeState.dirs.has(e.path)) loadDir(e.path);
+        walk(e.path, depth + 1);
+      }
+    }
+  };
+
+  if(treeState.root) walk(treeState.root, 0);
+  return rows;
+}
+
+function renderTree() {
+  if(treeState.mode == 'all' && !treeState.root && !treeState.dirs.has('')) loadDir('');
+
+  const cur = curFile && absOf(curFile);
+  const marked = new Set(bpList.map(b => absOf(b.file)));
+  treeBody.innerHTML = '';
+
+  for(const r of treeRows()) {
+    const row = document.createElement('div');
+    const runnable = r.dir || r.file || r.name.endsWith('.js');
+    row.className = `trow${r.dir ? ' dir' : ''}${runnable ? '' : ' dim'}${r.path === cur ? ' cur' : ''}`;
+    row.style.paddingLeft = `${8 + r.depth * 12}px`;
+    row.title = r.path;
+    row.textContent = `${r.dir ? (r.open ? '▾ ' : '▸ ') : ''}${r.name}`;
+
+    if(!r.dir && marked.has(r.path)) {
+      const mark = document.createElement('span');
+      mark.className = 'bpmark';
+      mark.textContent = '●';
+      row.appendChild(mark);
+    }
+
+    if(r.dir)
+      row.addEventListener('click', () => {
+        if(treeState.open.delete(r.path)) treeState.dirs.delete(r.path);
+        else treeState.open.add(r.path);
+        renderTree();
+      });
+    else if(runnable) row.addEventListener('click', () => openFile(r.file ?? engineName(r.path)));
+
+    treeBody.appendChild(row);
+  }
+}
+
+/* expand the directories above `file`, so the tree shows where the stop is */
+function revealInTree(file) {
+  const abs = file && treeState.root && absOf(file);
+  if(!abs || !abs.startsWith(treeState.root + '/')) return;
+
+  let dir = treeState.root;
+  for(const part of abs.slice(treeState.root.length + 1).split('/').slice(0, -1)) {
+    dir = `${dir}/${part}`;
+    treeState.open.add(dir);
+  }
+  renderTree();
+}
+
+function toggleTree() {
+  treeEl.classList.toggle('collapsed');
+  document.getElementById('treeHide').textContent = treeEl.classList.contains('collapsed') ? '›' : '‹';
+}
+
+document.getElementById('treeHide').addEventListener('click', toggleTree);
+document.getElementById('treeSort').addEventListener('click', e => {
+  treeState.sorted = !treeState.sorted;
+  e.currentTarget.classList.toggle('active', treeState.sorted);
+  renderTree();
+});
+for(const b of document.querySelectorAll('#treeOpts [data-mode]'))
+  b.addEventListener('click', () => {
+    treeState.mode = b.dataset.mode;
+    for(const o of document.querySelectorAll('#treeOpts [data-mode]')) o.classList.toggle('active', o === b);
+    renderTree();
+  });
+
+/* drag the border to resize (the transition is off meanwhile) */
+document.getElementById('treeResize').addEventListener('mousedown', e => {
+  e.preventDefault();
+  treeEl.classList.add('dragging');
+  const move = ev => (treeEl.style.width = `${Math.max(120, Math.min(ev.clientX, window.innerWidth / 2))}px`);
+  const up = () => {
+    treeEl.classList.remove('dragging');
+    removeEventListener('mousemove', move);
+    removeEventListener('mouseup', up);
+  };
+  addEventListener('mousemove', move);
+  addEventListener('mouseup', up);
+});
+
 let currentFrameId = 0;
 
 async function refresh() {
@@ -295,6 +427,7 @@ async function refresh() {
 
   currentFrameId = frame.id;
   stop = { file: frame.filename, line: frame.line };
+  revealInTree(frame.filename);
   if(frame.line) {
     document.getElementById('pausedLocation').textContent = `${frame.filename}:${frame.line}`;
     bannerEl.classList.remove('hidden');
@@ -427,6 +560,12 @@ for(const id of ['continue', 'next', 'stepIn', 'stepOut', 'pause'])
   });
 
 document.addEventListener('keydown', e => {
+  if(e.ctrlKey && e.key == 'b') {
+    e.preventDefault();
+    toggleTree();
+    return;
+  }
+
   const id = keyMap[e.key];
   if(id) {
     e.preventDefault();

@@ -12,6 +12,5 @@
 - server mode: replay the current state (entry stop, stack) to a client connecting late.
 - batch mode: `source FILE` command and `define`, if scripts start to need them.
 
-- browser client (examples/browser): no source tree yet; the native GUI has one (gui/tree-pane.js: all/imports views, sort toggle).
 - breakpoint file names: `Debugger.engineName()` maps a relative FILE:LINE to the absolute module name the engine uses;
   still missing is a test/cases entry that breaks in an imported module by relative path.

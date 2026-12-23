@@ -14,9 +14,9 @@
  *   qjs-debugger --batch cmds.txt --json script.js
  */
 import { spawn as spawnProcess } from 'child_process';
-import { readFileSync } from 'fs';
+import { readFileSync, readdirSync } from 'fs';
 import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, setTimeout as osSetTimeout, signal as osSignal, SIGUSR1 } from 'os';
-import { basename, dirname, join } from 'path';
+import { basename, dirname, isDirectory, join, resolve } from 'path';
 import { REPL } from 'repl';
 import { exit, getenv, open as fopen, out as stdout, puts } from 'std';
 import { TextDecoder, TextEncoder } from 'textcode';
@@ -346,7 +346,33 @@ async function StartServer(dbg, { port = 8998 } = {}) {
     wsi.write(content, LWS_WRITE_HTTP_FINAL);
   }
 
+  /* GET /tree[?path=<dir>]: one directory of the source tree as JSON,
+     { root, path, entries: [{ name, dir }] } in readdir order. The tree is the
+     debuggee's working directory; anything outside it is refused. */
+  function serveTree(wsi) {
+    const root = resolve(dbg.cwd ?? getcwd()[0]);
+    const m = (wsi.headers?.['uri-args'] ?? '').match(/(?:^|&)path=([^&]*)/);
+    const path = resolve(root, m ? decodeURIComponent(m[1]) : '.');
+    const reply = (status, body) => {
+      const text = JSON.stringify(body);
+      wsi.respond(status, { 'content-type': 'application/json' }, new TextEncoder().encode(text).length);
+      wsi.write(text, LWS_WRITE_HTTP_FINAL);
+    };
+
+    if(path != root && !path.startsWith(root + '/')) return reply(403, { error: 'outside the source tree' });
+
+    try {
+      const entries = readdirSync(path)
+        .filter(name => !name.startsWith('.') && name != 'node_modules')
+        .map(name => ({ name, dir: !!isDirectory(join(path, name)) }));
+      reply(200, { root, path, entries });
+    } catch(e) {
+      reply(404, { error: 'not a directory' });
+    }
+  }
+
   const browserMounts = [
+    { mountpoint: '/tree', protocol: 'tree', originProtocol: LWSMPRO_CALLBACK },
     { mountpoint: '/debug', protocol: 'browser', originProtocol: LWSMPRO_NO_MOUNT },
     { mountpoint: '/source', protocol: 'source', originProtocol: LWSMPRO_CALLBACK },
     { mountpoint: '/', origin: demoDir, def: 'index.html', originProtocol: LWSMPRO_FILE, protocol: 'http' },
@@ -356,6 +382,7 @@ async function StartServer(dbg, { port = 8998 } = {}) {
     LWSConnector(adapter, { mode: 'raw', name: 'debugger-raw' }),
     { name: 'http' },
     { name: 'source', onHttp: serveSource },
+    { name: 'tree', onHttp: serveTree },
     browserConnector,
   ];
 

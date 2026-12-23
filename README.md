@@ -119,6 +119,12 @@ connection all share the one port:
     qjs-debugger -m server script.js
     # then open http://localhost:8998/ (default port)
 
+The page has a source tree on the left (Ctrl-B retracts it, the border drags):
+`all` lists the debuggee's working directory, fetched a directory at a time
+from `GET /tree[?path=DIR]` (JSON `{ root, path, entries: [{ name, dir }] }`,
+refused outside the working directory), `imports` only the files reachable by
+imports; `sort` toggles name order.
+
 ## VS Code extension
 
 This directory is also a self-contained VS Code extension: it registers

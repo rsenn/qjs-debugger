@@ -151,12 +151,34 @@
   .ftab:hover { color: #e5e7eb; }
   .ftab.active { background: var(--bg); color: #e5e7eb; border-color: var(--border); border-top: 2px solid var(--accent); }
   .ftab.main { font-weight: 700; }
-  #filePicker {
-    margin: 0 0 4px auto; align-self: center; max-width: 16rem;
-    background: var(--card); border: 1px solid var(--border); border-radius: 4px;
-    padding: 2px 6px; font: 12px var(--mono); color: #e5e7eb; outline: none;
+  #tree {
+    width: 240px; min-width: 22px; flex-shrink: 0;
+    display: flex; flex-direction: column;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    transition: width .15s ease;
+    overflow: hidden;
   }
-  #filePicker:focus { border-color: var(--accent); }
+  #tree.dragging { transition: none; }
+  #tree.collapsed { width: 22px !important; }
+  #tree.collapsed .panel-head > :not(#treeHide), #tree.collapsed #treeBody { display: none; }
+  #tree.collapsed .panel-head { justify-content: center; padding: 0; }
+  #treeOpts { display: flex; gap: 2px; margin-left: auto; }
+  #tree button {
+    background: none; border: 0; color: var(--text-muted); cursor: pointer;
+    font: 11px var(--mono); padding: 1px 5px; border-radius: 3px;
+  }
+  #tree button:hover { background: var(--hover); color: var(--text-bright); }
+  #tree button.active { color: var(--accent); }
+  #treeBody { flex: 1; overflow: auto; padding: 4px 0; font: 12px var(--mono); }
+  .trow { padding: 1px 8px; white-space: nowrap; cursor: pointer; color: var(--text); }
+  .trow:hover { background: var(--hover); }
+  .trow.dir { color: var(--blue); }
+  .trow.dim { color: var(--text-muted); cursor: default; }
+  .trow.cur { background: var(--current-line); color: var(--text-bright); }
+  .trow .bpmark { color: var(--red); margin-left: 6px; }
+  #treeResize { width: 4px; margin-left: -2px; cursor: col-resize; flex-shrink: 0; z-index: 1; }
+  #treeResize.hidden { display: none; }
 
   #executionBanner {
     display: flex; align-items: center; justify-content: space-between;
@@ -314,6 +336,19 @@
 </header>
 
 <main>
+  <nav id="tree">
+    <div class="panel-head">
+      <h2>Files</h2>
+      <div id="treeOpts">
+        <button id="treeSort" class="active" title="sort by name, directories first">sort</button>
+        <button data-mode="all" class="active" title="every file under the working directory">all</button>
+        <button data-mode="imports" title="only the files reachable by imports">imports</button>
+      </div>
+      <button id="treeHide" title="Hide / show (Ctrl-B)">‹</button>
+    </div>
+    <div id="treeBody"></div>
+  </nav>
+  <div id="treeResize"></div>
   <div id="editor">
     <div id="fileTabs"></div>
     <div id="executionBanner" class="hidden">
