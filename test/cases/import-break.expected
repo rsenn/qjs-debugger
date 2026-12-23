@@ -1,0 +1,24 @@
+(qjs-dbg) break sub/helper.js:3
+Breakpoint 1 at ./sub/helper.js:3
+(qjs-dbg) break ./sub/helper.js:2
+Breakpoint 2 at ./sub/helper.js:2
+(qjs-dbg) info breakpoints
+Num     Type           What
+1       breakpoint     ./sub/helper.js:3 (sub/helper.js:3)
+2       breakpoint     ./sub/helper.js:2 (./sub/helper.js:2)
+(qjs-dbg) run
+Starting program: qjsm import-break.js
+Breakpoint 2, twice () at ./sub/helper.js:2
+2	  const r = n * 2;
+(qjs-dbg) bt
+#0 twice () at ./sub/helper.js:2
+#1  <anonymous> () at import-break.js:3
+(qjs-dbg) print n
+$1 = 21
+(qjs-dbg) continue
+Breakpoint 1, twice () at ./sub/helper.js:3
+3	  return r;
+(qjs-dbg) continue
+42
+[Inferior (process N) exited normally]
+(qjs-dbg) quit

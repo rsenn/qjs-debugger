@@ -12,8 +12,6 @@
 - server mode: replay the current state (entry stop, stack) to a client connecting late.
 - batch mode: `source FILE` command and `define`, if scripts start to need them.
 
-- breakpoint file names: `Debugger.engineName()` maps a relative FILE:LINE to the absolute module name the engine uses;
-  still missing is a test/cases entry that breaks in an imported module by relative path.
 - attach by pid (`attach.js`, `--pid`): verified against a quickjs build with patch 010 (entry stop, break/continue, detach,
   reuse of a waiting listener); test/run.sh uses a stand-in target. No `ss -ltnp` fallback where /proc is missing (reports
   "only supported on Linux"); not wired into `-m server` or `-m dap`; the gui path is untested.

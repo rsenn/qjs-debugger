@@ -1,0 +1,9 @@
+break sub/helper.js:3
+break ./sub/helper.js:2
+info breakpoints
+run
+bt
+print n
+continue
+continue
+quit

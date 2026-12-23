@@ -13,7 +13,7 @@ interp=${1:-qjsm}
 sep=';'
 export QUICKJS_MODULE_PATH="${QUICKJS_MODULE_PATH:-/usr/local/lib/quickjs$sep/usr/local/lib/$(uname -m)-linux-gnu/quickjs}"
 dbg() { qjsm "$root/qjs-debugger.js" -i "$interp" "$@"; }
-normalise() { sed -E 's/process [0-9]+/process N/; s/"pid":[0-9]+/"pid":0/'; }
+normalise() { sed -E -e 's/process [0-9]+/process N/' -e 's/"pid":[0-9]+/"pid":0/' -e "s#$here/cases/#./#g"; } # absolute paths of imported modules
 pass=0 fail=0
 
 check() { # name ok [detail]
