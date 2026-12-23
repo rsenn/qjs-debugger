@@ -82,6 +82,14 @@ Panes must never await. On every stop the controller builds a
       source-pane.js   source text w/ line numbers, current-line highlight,
                        breakpoint gutter (click toggles), wheel scrolling,
                        auto-centers on the stop line
+      tree-pane.js     source tree on the left (root = cwd, lazy readdir):
+                       click a directory to expand, a file to open it in
+                       the source pane. Ctrl-B or the `<` in its title
+                       retracts it to a 14px strip (`>` / click to bring
+                       it back), eased over a few frames; the border drags.
+                       The `all` / `imports` labels in its title switch
+                       between the directory tree and a flat list of the
+                       files the program reaches by imports.
       stack-pane.js    backtrace rows; click selects frame (updates
                        snapshot.frame, source pane follows)
       vars-pane.js     locals/closure/globals sections as an indented tree
@@ -127,7 +135,7 @@ in-tree and installed).
 4. **Depth** — variables tree expansion, displays section, scrollbars,
    window resize relayout.
 5. **Parity extras** — command input line (dbg.execute + completion),
-   source file picker, hover value tooltips.
+   hover value tooltips.
 
 ## Testing
 

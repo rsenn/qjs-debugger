@@ -21,7 +21,7 @@ import { readFileSync } from 'fs';
 import * as io from 'io';
 import * as os from 'os';
 import { read as osRead, setReadHandler } from 'os';
-import { exists, dirname, join } from 'path';
+import { exists, dirname, join, isAbsolute, resolve } from 'path';
 import { exit, out as stdout } from 'std';
 import { TextDecoder } from 'textcode';
 import inspect from 'inspect';
@@ -811,10 +811,20 @@ export class Debugger {
     return matches[0] ?? null;
   }
 
+  /* the engine names the entry script as given on its command line but
+     imported modules by absolute path, and matches breakpoint files
+     verbatim: `lib/a.js` has to become `/cwd/lib/a.js` unless it is the
+     program or a file already seen in a stack frame */
+  engineName(file) {
+    if(file == this.program || this.stack.some(f => f.filename == file) || !exists(file)) return file;
+    if(this.program && resolve(file) == resolve(this.program)) return this.program;
+    return isAbsolute(file) ? file : resolve(file);
+  }
+
   resolveLocation(spec) {
     let m;
 
-    if((m = spec.match(/^(.+):(\d+)$/))) return { file: m[1], line: +m[2] };
+    if((m = spec.match(/^(.+):(\d+)$/))) return { file: this.engineName(m[1]), line: +m[2] };
 
     if(/^\d+$/.test(spec)) {
       const file = this.stack[this.currentFrame]?.filename ?? this.program;

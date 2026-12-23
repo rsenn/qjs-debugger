@@ -17,13 +17,14 @@ import { setTimeout } from 'os';
 import { exit } from 'std';
 import { CONTEXT_VERSION_MAJOR, CONTEXT_VERSION_MINOR, context, createStandardCursor, KEY_ESCAPE, KEY_LEFT_CONTROL, KEY_RIGHT_CONTROL, KEY_F5, KEY_F10, KEY_F11, OPENGL_CORE_PROFILE, OPENGL_FORWARD_COMPAT, OPENGL_PROFILE, poll, RESIZABLE, SAMPLES, Window } from 'glfw';
 import { ANTIALIAS, CreateGL3, DeleteGL3, STENCIL_STROKES } from 'nanovg';
+import { getcwd } from 'path';
 import { colors, metrics, loadFont,changeFontSize } from './theme.js';
 import { contains, fillRect, panel, scrollbarHit, scrollbarOffset, strokeRect, text } from './widgets.js';
 import { CommandLine } from './command-line.js';
 import { ConsolePane } from './console-pane.js';
-import { FilePicker } from './file-picker.js';
 import { SourcePane } from './source-pane.js';
 import { StackPane } from './stack-pane.js';
+import { TreePane } from './tree-pane.js';
 import { VarsPane } from './vars-pane.js';
 import { WatchPane } from './watch-pane.js';
 import * as toolbar from './toolbar.js';
@@ -39,6 +40,8 @@ const MOD_CONTROL = 2;
 const FRAME_MS = 33;
 const SCROLL_LINES = 3;
 const BORDER_GRAB = 4; /* px on either side of a pane border */
+const STRIP_W = 14; /* width of the retracted tree pane */
+const MIN_TREE_W = 120;
 
 /* GLFW standard cursor shapes (the module exports no constants for them) */
 const CURSOR_SHAPES = { arrow: 0x36001, ibeam: 0x36002, hand: 0x36004, hresize: 0x36005, vresize: 0x36006 };
@@ -57,7 +60,9 @@ class GuiApp {
   mouse = { x: 0, y: 0 };
   scrollDrag = null; /* { target, rect } while a scrollbar is held */
   paneDrag = null; /* 'src' | 'console' | 'stack' | 'vars' while a border is held */
-  splits = { src: 0.6, console: 0.18, stack: 0.35, vars: 0.4 }; /* pane split fractions */
+  splits = { src: 0.6, console: 0.18, stack: 0.35, vars: 0.4, tree: 0.17 }; /* pane split fractions */
+  treeOpen = true; /* false: retracted to a strip */
+  treeW = 0; /* current (animated) width of the tree pane, px */
   tooltip = null; /* { text } for the source hover */
   #hover = { key: null, since: 0, pending: false };
   #cmdQueue = [];
@@ -78,7 +83,8 @@ class GuiApp {
     this.stack = new StackPane();
     this.varsPane = new VarsPane();
     this.watches = new WatchPane();
-    this.picker = new FilePicker();
+    this.tree = new TreePane(getcwd());
+    this.tree.setImports(dbg.sourceFiles());
     this.cmdline = new CommandLine();
     this.focusedInput = this.cmdline;
 
@@ -101,7 +107,11 @@ class GuiApp {
   #onDebugEvent(kind) {
     if(kind == 'stopped') {
       const f = this.dbg.stack[this.dbg.currentFrame];
-      if(f?.filename) this.source.show(f.filename, f.line);
+      if(f?.filename) {
+        this.source.show(f.filename, f.line);
+        this.tree.reveal(f.filename);
+      }
+      this.tree.setImports(this.dbg.sourceFiles());
       this.#refreshVars();
     } else {
       this.vars = { local: null, closure: null, global: null };
@@ -246,7 +256,7 @@ class GuiApp {
     const { dbg, mouse } = this;
     const rect = this.content.source;
 
-    const usable = rect && dbg.session && !dbg.busy && dbg.stack.length && !this.picker.isOpen && contains(rect, mouse.x, mouse.y);
+    const usable = rect && dbg.session && !dbg.busy && dbg.stack.length && contains(rect, mouse.x, mouse.y);
     const word = usable ? this.source.wordAt(rect, mouse.x, mouse.y) : null;
     const key = word ? `${word.expr}@${word.line}` : null;
 
@@ -272,15 +282,14 @@ class GuiApp {
 
   /** Scrollable view whose scrollbar zone is under (x, y), if it can scroll. */
   scrollTarget(x, y) {
-    const { content, picker } = this;
-    const targets = picker.isOpen
-      ? [[picker, picker.contentRect]]
-      : [
-          [this.source, content.source],
-          [this.varsPane, content.vars],
-          [this.watches, content.watches && this.watches.listRect(content.watches)],
-          [this.console, content.console],
-        ];
+    const { content } = this;
+    const targets = [
+      [this.tree, content.tree],
+      [this.source, content.source],
+      [this.varsPane, content.vars],
+      [this.watches, content.watches && this.watches.listRect(content.watches)],
+      [this.console, content.console],
+    ];
 
     for(const [target, rect] of targets)
       if(rect && scrollbarHit(rect, x, y)) {
@@ -344,6 +353,7 @@ class GuiApp {
     } catch(e) {}
     this.#cursorShape = 'arrow';
 
+    this.treeW = this.treeTarget();
     this.layout();
     this.#bindInput();
   }
@@ -362,13 +372,13 @@ class GuiApp {
     const { content, panes } = this;
     let shape = 'arrow';
 
-    if(this.paneDrag) shape = this.paneDrag == 'src' ? 'hresize' : 'vresize';
+    if(this.paneDrag) shape = this.paneDrag == 'src' || this.paneDrag == 'tree' ? 'hresize' : 'vresize';
     else if(this.scrollDrag) shape = 'hand';
-    else if(this.picker.isOpen) shape = this.scrollTarget(x, y) || this.picker.fileAt(x, y) ? 'hand' : 'arrow';
     else if(this.scrollTarget(x, y)) shape = 'hand';
-    else if(this.paneBorderAt(x, y)) shape = this.paneBorderAt(x, y) == 'src' ? 'hresize' : 'vresize';
+    else if(this.paneBorderAt(x, y)) shape = ['src', 'tree'].includes(this.paneBorderAt(x, y)) ? 'hresize' : 'vresize';
+    else if(this.treeToggleHit(x, y) || this.treeModeHit(x, y)) shape = 'hand';
+    else if(content.tree && contains(content.tree, x, y)) shape = this.tree.rowAt(content.tree, x, y) ? 'hand' : 'arrow';
     else if(contains(panes.toolbar, x, y)) shape = toolbar.hit(this, panes.toolbar, x, y) ? 'hand' : 'arrow';
-    else if(contains({ ...panes.source, h: metrics.titleH }, x, y)) shape = 'hand';
     else if(content.source && contains(content.source, x, y)) shape = this.source.gutterHit(content.source, x, y) != null ? 'hand' : 'ibeam';
     else if(content.stack && contains(content.stack, x, y)) shape = this.stack.rowAt(this, content.stack, x, y) >= 0 ? 'hand' : 'arrow';
     else if(content.vars && contains(content.vars, x, y)) {
@@ -427,31 +437,23 @@ class GuiApp {
         }
 
         /* pane borders: start resizing */
-        if(!app.picker.isOpen) {
-          const border = app.paneBorderAt(x, y);
-          if(border) {
-            app.paneDrag = border;
-            return;
-          }
-        }
-
-        /* modal file picker: a row selects, anything else dismisses */
-        if(app.picker.isOpen) {
-          const file = app.picker.fileAt(x, y);
-          if(file) app.source.show(file);
-          app.picker.close();
-          return;
-        }
-
-        /* the source pane's title (the path) opens the picker */
-        if(contains({ ...app.panes.source, h: metrics.titleH }, x, y)) {
-          app.picker.open(app.dbg.sourceFiles());
+        const border = app.paneBorderAt(x, y);
+        if(border) {
+          app.paneDrag = border;
           return;
         }
 
         if(contains(app.panes.toolbar, x, y)) {
           const id = toolbar.hit(app, app.panes.toolbar, x, y);
           if(id) app.command(id);
+        } else if(app.treeToggleHit(x, y)) {
+          app.toggleTree();
+        } else if(app.treeModeHit(x, y)) {
+          app.setTreeMode(app.treeModeHit(x, y));
+        } else if(content.tree && contains(content.tree, x, y)) {
+          const row = app.tree.rowAt(content.tree, x, y);
+          if(row?.dir) app.tree.toggle(row);
+          else if(row) app.source.show(app.dbg.engineName(row.path), 1);
         } else if(content.source && contains(content.source, x, y)) {
           const line = app.source.gutterHit(content.source, x, y);
           if(line != null && app.source.file) app.dbg.toggleBreakpoint(app.source.file, line);
@@ -488,7 +490,7 @@ class GuiApp {
 
         const lines = -Math.sign(dy) * SCROLL_LINES;
 
-        if(app.picker.isOpen) app.picker.scrollBy(lines);
+        if(contains(app.panes.tree, x, y)) app.tree.scrollBy(lines);
         else if(contains(app.panes.source, x, y)) app.source.scrollBy(lines);
         else if(contains(app.panes.vars, x, y)) app.varsPane.scrollBy(lines);
         else if(contains(app.panes.watches, x, y)) app.watches.scrollBy(lines);
@@ -502,12 +504,12 @@ class GuiApp {
 
         if(action != PRESS && action != REPEAT) return;
 
-        if(key == KEY_ESCAPE && app.picker.isOpen) app.picker.close();
-        else if(key == KEY_ESCAPE) app.running = false;
+        if(key == KEY_ESCAPE) app.running = false;
         else if(key == KEY_F5) app.command('continue');
         else if(key == KEY_F10) app.command('next');
         else if(key == KEY_F11) app.command(mods & MOD_SHIFT ? 'finish' : 'step');
         else if(key == 82 /* R */ && mods & MOD_CONTROL) app.command('run');
+        else if(key == 66 /* B */ && mods & MOD_CONTROL) app.toggleTree();
         else app.focusedInput.handleKey(app, key);
       },
 
@@ -541,28 +543,69 @@ class GuiApp {
     const consoleH = Math.round(this.height * this.splits.console);
     const midY = toolbarH;
     const midH = this.height - toolbarH - consoleH;
-    const srcW = Math.floor(w * this.splits.src);
+    const treeW = Math.round(this.treeW);
+    const rest = w - treeW;
+    const srcW = Math.floor(rest * this.splits.src);
     const stackH = Math.floor(midH * this.splits.stack);
     const varsH = Math.floor(midH * this.splits.vars);
 
     this.panes = {
       toolbar: { x: 0, y: 0, w, h: toolbarH },
-      source: { x: 0, y: midY, w: srcW, h: midH },
-      stack: { x: srcW, y: midY, w: w - srcW, h: stackH },
-      vars: { x: srcW, y: midY + stackH, w: w - srcW, h: varsH },
-      watches: { x: srcW, y: midY + stackH + varsH, w: w - srcW, h: midH - stackH - varsH },
+      tree: { x: 0, y: midY, w: treeW, h: midH },
+      source: { x: treeW, y: midY, w: srcW, h: midH },
+      stack: { x: treeW + srcW, y: midY, w: rest - srcW, h: stackH },
+      vars: { x: treeW + srcW, y: midY + stackH, w: rest - srcW, h: varsH },
+      watches: { x: treeW + srcW, y: midY + stackH + varsH, w: rest - srcW, h: midH - stackH - varsH },
       console: { x: 0, y: midY + midH, w, h: consoleH },
     };
   }
 
-  /** Draggable pane border under (x, y): 'src' | 'console' | 'stack' | 'vars' | null. */
-  paneBorderAt(x, y) {
-    const { source, stack, vars, console: con } = this.panes;
-    const near = (v, target) => Math.abs(v - target) <= BORDER_GRAB;
+  /** Switch the tree between 'all' files and the files reachable by 'imports'. */
+  setTreeMode(mode) {
+    if(mode == 'imports') this.tree.setImports(this.dbg.sourceFiles());
+    this.tree.mode = mode;
+  }
 
-    if(x >= source.w && y < con.y && near(y, stack.y + stack.h)) return 'stack';
-    if(x >= source.w && y < con.y && near(y, vars.y + vars.h)) return 'vars';
-    if(y >= source.y && y < con.y && near(x, source.w)) return 'src';
+  /** The 'all' / 'imports' label under (x, y) in the tree title bar, or null. */
+  treeModeHit(x, y) {
+    const t = this.panes.tree;
+    const { charW, pad, titleH } = metrics;
+    if(!this.treeOpen || y < t.y || y >= t.y + titleH) return null;
+
+    const right = t.x + t.w - 3 * charW - pad - 2 * charW; /* left of the chevron */
+    const impX = right - 7 * charW;
+    const allX = impX - 4 * charW;
+    if(x >= impX && x < right) return 'imports';
+    if(x >= allX && x < impX - charW) return 'all';
+    return null;
+  }
+
+  /** Width the tree pane is heading for: its split fraction when open, the strip when retracted. */
+  treeTarget() {
+    return this.treeOpen ? Math.round(Math.max(MIN_TREE_W, Math.min(this.width * 0.5, this.width * this.splits.tree))) : STRIP_W;
+  }
+
+  toggleTree() {
+    this.treeOpen = !this.treeOpen;
+  }
+
+  /** The chevron in the tree title bar, or anywhere on the retracted strip. */
+  treeToggleHit(x, y) {
+    const t = this.panes.tree;
+    if(!this.treeOpen) return contains(t, x, y);
+    return contains({ x: t.x + t.w - 3 * metrics.charW - metrics.pad, y: t.y, w: 3 * metrics.charW + metrics.pad, h: metrics.titleH }, x, y);
+  }
+
+  /** Draggable pane border under (x, y): 'tree' | 'src' | 'console' | 'stack' | 'vars' | null. */
+  paneBorderAt(x, y) {
+    const { tree, source, stack, vars, console: con } = this.panes;
+    const near = (v, target) => Math.abs(v - target) <= BORDER_GRAB;
+    const right = source.x + source.w;
+
+    if(this.treeOpen && y >= tree.y && y < con.y && near(x, tree.w)) return 'tree';
+    if(x >= right && y < con.y && near(y, stack.y + stack.h)) return 'stack';
+    if(x >= right && y < con.y && near(y, vars.y + vars.h)) return 'vars';
+    if(y >= source.y && y < con.y && near(x, right)) return 'src';
     if(near(y, con.y)) return 'console';
     return null;
   }
@@ -574,8 +617,12 @@ class GuiApp {
     const midH = this.height - toolbarH - Math.round(this.height * this.splits.console);
 
     switch (this.paneDrag) {
+      case 'tree':
+        this.splits.tree = clamp(x / this.width, MIN_TREE_W / this.width, 0.5);
+        this.treeW = this.treeTarget();
+        break;
       case 'src':
-        this.splits.src = clamp(x / this.width, 0.15, 0.85);
+        this.splits.src = clamp((x - this.treeW) / (this.width - this.treeW), 0.15, 0.85);
         break;
       case 'console':
         this.splits.console = clamp((this.height - y) / this.height, 0.06, 0.6);
@@ -599,6 +646,7 @@ class GuiApp {
     fillRect(vg, 0, 0, this.width, this.height, colors.bg);
 
     toolbar.draw(this, panes.toolbar);
+    this.#drawTree();
 
     this.source.draw(this, (this.content.source = panel(vg, panes.source, this.source.file ?? 'Source')));
     this.stack.draw(this, (this.content.stack = panel(vg, panes.stack, 'Stack')));
@@ -612,11 +660,39 @@ class GuiApp {
     this.content.consoleInput = { x: consoleContent.x, y: consoleContent.y + consoleContent.h - inputH, w: consoleContent.w, h: inputH };
     this.cmdline.draw(vg, this.content.consoleInput, this.focusedInput == this.cmdline);
 
-    this.picker.draw(this, panes.source);
-
     this.#drawTooltip();
 
     vg.EndFrame();
+  }
+
+  /** Tree pane: a titled panel, or the narrow strip once retracted. */
+  #drawTree() {
+    const { vg } = this;
+    const t = this.panes.tree;
+    const { charW, pad, titleH } = metrics;
+
+    if(t.w <= 0) return (this.content.tree = null);
+
+    vg.Save();
+    vg.IntersectScissor(t.x, t.y, t.w, t.h);
+
+    if(this.treeOpen || t.w > STRIP_W + 8) {
+      this.content.tree = panel(vg, t, 'Files');
+      text(vg, t.x + t.w - 2 * charW - pad, t.y + pad, '<', colors.titleFg);
+
+      /* view switch: the active label is lit */
+      const right = t.x + t.w - 3 * charW - pad - 2 * charW;
+      text(vg, right - 11 * charW, t.y + pad, 'all', this.tree.mode == 'all' ? colors.accent : colors.titleFg);
+      text(vg, right - 7 * charW, t.y + pad, 'imports', this.tree.mode == 'imports' ? colors.accent : colors.titleFg);
+      this.tree.draw(this, this.content.tree);
+    } else {
+      this.content.tree = null;
+      fillRect(vg, t.x, t.y, t.w, t.h, colors.titleBg);
+      strokeRect(vg, t.x, t.y, t.w, t.h, colors.border);
+      text(vg, t.x + Math.floor((t.w - charW) / 2), t.y + pad, '>', colors.titleFg);
+    }
+
+    vg.Restore();
   }
 
   #drawTooltip() {
@@ -636,6 +712,16 @@ class GuiApp {
     text(vg, x + pad, y + pad, str, colors.text);
   }
 
+  /** Ease the tree width toward its target; snaps once within a pixel. */
+  #stepTreeAnimation() {
+    const goal = this.treeTarget();
+    this.animating = this.treeW != goal;
+    if(!this.animating) return;
+
+    this.treeW = Math.abs(goal - this.treeW) < 1 ? goal : this.treeW + (goal - this.treeW) * 0.4;
+    this.layout();
+  }
+
   start() {
     this.tick();
   }
@@ -644,6 +730,7 @@ class GuiApp {
     if(!this.running || this.window.shouldClose) return this.shutdown();
 
     poll();
+    this.#stepTreeAnimation();
     this.#updateHover();
     this.#updateCursor();
     this.render();

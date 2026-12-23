@@ -33,7 +33,7 @@ message(\"Wrote '\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/quickjs/qjs-debugger.
 
 # gui mode (loaded dynamically by qjs-debugger -m gui)
 install(FILES gui/main.js gui/theme.js gui/widgets.js gui/toolbar.js gui/source-pane.js gui/console-pane.js
-              gui/stack-pane.js gui/vars-pane.js gui/file-picker.js gui/command-line.js gui/watch-pane.js
+              gui/stack-pane.js gui/vars-pane.js gui/tree-pane.js gui/command-line.js gui/watch-pane.js
         DESTINATION ${QJS_DEBUGGER_LIBDIR}/gui)
 
 # server mode's browser UI, served statically at path 'examples/browser'

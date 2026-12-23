@@ -27,8 +27,8 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   colors and a click-to-toggle breakpoint gutter, stack pane with frame
   selection, lazily expanded (and cycle-safe) variables tree, a watches
   pane sharing the `display` model, a console with a full gdb command
-  line (completion + history), hover value tooltips, a source file
-  picker, clickable scrollbars, and F5/F10/F11/Shift-F11/Ctrl-R keys.
+  line (completion + history), hover value tooltips, a source tree
+  (all files or import-reachable only), clickable scrollbars, and F5/F10/F11/Shift-F11/Ctrl-R keys.
 - **Transport-agnostic** — `AsyncSocket` from qjs-modules' `sockets`
   (default) or lws raw TCP streams from qjs-lws (`-t lws`); in both
   directions: the debugger listens and the engine connects out
@@ -96,8 +96,8 @@ from 'qjs-debugger'` gives the same model as a library (see
     printf 'break d.js:3\nrun\nprint a\ncontinue\n' | qjsm-debugger --json d.js
 
 In the GUI the same engine/session is driven by clicks: the gutter
-toggles breakpoints, the source pane title opens a file picker for
-setting breakpoints in other sources, stack rows select frames, `+`
+toggles breakpoints, the source tree on the left (Ctrl-B hides it)
+opens other sources for setting breakpoints, stack rows select frames, `+`
 rows expand objects, the watches pane adds/removes expressions, and the
 console's `(qjs-dbg)` prompt accepts every REPL command with completion.
 

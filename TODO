@@ -11,3 +11,12 @@
 - return/jump: the engine protocol has no forced return, so `return` is missing; needs a protocol request.
 - server mode: replay the current state (entry stop, stack) to a client connecting late.
 - batch mode: `source FILE` command and `define`, if scripts start to need them.
+
+- gui source tree pane (DONE, uncommitted; smoke-tested by hand in a window): left pane `gui/tree-pane.js` listing the project tree (root = cwd, dirs first,
+  dot entries and node_modules hidden), click opens a file in the source pane, Ctrl-B / chevron in the title toggles it,
+  retracts to a narrow strip with an eased animation, border drag resizes. Browser client (examples/browser) has no tree yet: postponed.
+- breakpoint file names (done in debugger.js, uncommitted): `engineName()` turns a relative FILE:LINE into the absolute
+  path the engine uses for imported modules (found debugging ~/Sources/phalanx). Still to do: a case in test/run.sh,
+  install so /usr/local/bin/qjs-debugger picks it up.
+- tracing (postponed, needs the user's answer): non-stopping tracepoints/logpoints (`trace FILE:LINE [fmt]`, print and
+  continue) for REPL and DAP; asked whether that is the meaning of "trace" for phalanx.
