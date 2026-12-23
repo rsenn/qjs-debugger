@@ -76,6 +76,7 @@ rm -f "$here/pid.dbg"
 if timeout 60 qjsm "$here/dap-client.js" "$interp" > /dev/null; then check dap ok; else check dap bad "(run: qjsm test/dap-client.js)"; fi
 if python3 -c 'import websockets' 2>/dev/null; then
   if timeout 60 python3 "$here/server-client.py" "$interp" > /dev/null; then check server ok; else check server bad "(run: python3 test/server-client.py)"; fi
+  if timeout 60 python3 "$here/server-drop.py" "$interp" > /dev/null; then check server-drop ok; else check server-drop bad "(run: python3 test/server-drop.py)"; fi
 else echo "skip server (python3 websockets missing)"; fi
 
 echo "$pass passed, $fail failed"

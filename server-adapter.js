@@ -8,7 +8,7 @@
  * responses are rewritten back to the originating client's seq.
  *
  * Decoupling contract — a "ClientPort" is anything with:
- *     sendMessage(obj)   — deliver one message to that client
+ *     sendMessage(obj)   — deliver one message to that client; may return false for one that is gone (dropped)
  *     close?()           — optional
  *
  * The web-server connectors (connector-qjsnet.js / connector-lws.js) just
@@ -125,7 +125,7 @@ export class DebuggerServerAdapter {
   broadcast(msg) {
     for(let port of [...this.#ports])
       try {
-        port.sendMessage(msg);
+        if(port.sendMessage(msg) === false) this.detachClient(port);
       } catch(e) {
         this.detachClient(port);
       }

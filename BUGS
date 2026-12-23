@@ -12,7 +12,3 @@
   function at rejection (qjs-modules/lib/process.js)" instead of the rejection; found while debugging the
   library API, avoided there by keeping send errors handled (engine-connection.js attachSession).
 - info-locals-exception: `info locals` lists an `<exception>` pseudo variable ("[unsupported type]" when none is pending).
-- server-unhandled-rejection: when a browser connection drops while the server still has a reply to write, `sendMessage`
-  (connector-lws.js:124, called from :91) throws "InternalError: socket is closed" as an unhandled rejection and the
-  whole `-m server` process exits (seen with a headless Chrome closing its tab); the write to a closed client should be
-  dropped.

@@ -118,10 +118,21 @@ export function LWSConnector(adapterOrFactory, { name = 'debugger', mode = 'json
     onEstablished(wsi) {
       const adapter = adapterFor(wsi);
 
+      /* the client may be gone when an answer arrives (a slow engine reply, a closing tab): sending to a
+         closed socket is dropped and reported as false, never thrown, or the stray rejection ends the server */
       const port = {
+        closed: false,
         sendMessage: msg => {
-          const json = JSON.stringify(msg);
-          wsi.write(outgoingFramed ? frameMessage(json, encoder.encode(json).length) : json, LWS_WRITE_TEXT);
+          if(port.closed) return false;
+
+          try {
+            const json = JSON.stringify(msg);
+            wsi.write(outgoingFramed ? frameMessage(json, encoder.encode(json).length) : json, LWS_WRITE_TEXT);
+            return true;
+          } catch(e) {
+            port.closed = true;
+            return false;
+          }
         },
         close: () => wsi.close?.(),
       };
@@ -162,6 +173,7 @@ export function LWSConnector(adapterOrFactory, { name = 'debugger', mode = 'json
     onClosed(wsi) {
       const entry = ports.get(wsi);
       if(entry) {
+        entry.port.closed = true;
         entry.detach();
         ports.delete(wsi);
       }
