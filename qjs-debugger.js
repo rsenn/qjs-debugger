@@ -16,7 +16,7 @@
  */
 import { spawn as spawnProcess } from 'child_process';
 import { readFileSync, readdirSync } from 'fs';
-import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, setTimeout as osSetTimeout, signal as osSignal, SIGUSR1 } from 'os';
+import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, stat as osStat, setTimeout as osSetTimeout, signal as osSignal, SIGUSR1 } from 'os';
 import { basename, dirname, isDirectory, join, resolve } from 'path';
 import { REPL } from 'repl';
 import { exit, getenv, open as fopen, out as stdout, puts } from 'std';
@@ -553,7 +553,14 @@ function StartDAP(dbg) {
   };
   status(`DAP adapter started (pid ${getpid()})`);
   dbg.print = (...args) => output(args.join(' ') + '\n');
-  dbg.printRaw = s => output(s, 'stdout');
+  dbg.printRaw = (s, stream) => output(s, stream == 'stderr' ? 'stderr' : 'stdout');
+  adapter.fileExists = path => {
+    try {
+      return osStat(path)[1] === 0;
+    } catch(e) {
+      return false;
+    }
+  };
 
   let stopOnEntry = false;
 

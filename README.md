@@ -177,6 +177,16 @@ exception filters `exceptions` (all) and `uncaught` (only where the exception
 escapes the outermost frame), `exceptionOptions` break modes and
 `exceptionInfo`. These need an engine with the quickjs patches 011 and 012.
 
+Also supported: `setVariable` and `setExpression` (locals, closure variables,
+globals and object properties; the value is an expression), `modules`
+(with paging), `loadedSources` and `source`. Frames whose file is not on disk
+(eval'd, bundled or compiled-in code) carry a `sourceReference` and `source`
+fetches their text from the engine, which keeps it when started with
+`QUICKJS_DEBUG_KEEP_SOURCE` or a `QUICKJS_DEBUG_*ADDRESS` (set for engines the
+adapter spawns; an engine attached by pid may answer with an error). In launch
+mode the debuggee's stdout and stderr arrive as `output` events with category
+`stdout` / `stderr`; log points use `console`. Needs patch 013 as well.
+
 See `configurationAttributes` in `package.json` for the full set of
 launch/attach fields (`interpreter`, `cwd`, `transport`, `stopOnEntry`, …).
 

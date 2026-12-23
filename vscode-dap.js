@@ -34,11 +34,15 @@ export class DAPAdapter {
   #logpoints = new Map(); /* path -> Map(line -> logMessage) */
   #resuming = 0; /* resume requests (continue/next/...) whose response has not been sent yet */
   #deferred = []; /* execution-state events held back until then */
-  #holding = false; /* the response went out, the held events follow after `holdDelay` */
+  #holding = false;
+  #refByPath = new Map(); /* path -> sourceReference, for sources that are not files on disk */
+  #pathByRef = new Map(); /* the response went out, the held events follow after `holdDelay` */
 
   /** schedule a function after a short delay (ms); injected, the default runs it at once */
   defer = (fn, ms) => fn();
   holdDelay = 30;
+  /** whether a source path is a file the client can open itself (else it gets a sourceReference); injected */
+  fileExists = path => true;
 
   /** Optional hooks; assign to handle launch/attach/configurationDone/disconnect/terminate. */
   onLaunch = async () => {};
@@ -120,6 +124,27 @@ export class DAPAdapter {
     }
   }
 
+  /** DAP Source for an engine path: the path itself, or a sourceReference when the file is not on disk */
+  #source(path) {
+    if(!path) return undefined;
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    if(this.fileExists(path)) return { name, path };
+    let ref = this.#refByPath.get(path);
+    if(!ref) {
+      ref = this.#refByPath.size + 1;
+      this.#refByPath.set(path, ref);
+      this.#pathByRef.set(ref, path);
+    }
+    return { name, path, sourceReference: ref };
+  }
+
+  /** a request whose body may be { error } instead of the result (setVariable, source, ...) */
+  async #checked(command, args) {
+    const { body } = await this.#requireSession().request(command, args);
+    if(body?.error) throw new Error(body.error);
+    return body;
+  }
+
   #requireSession() {
     if(!this.#session) throw new Error('DAPAdapter: no active debug session (launch/attach first)');
     return this.#session;
@@ -190,6 +215,10 @@ export class DAPAdapter {
             supportsFunctionBreakpoints: true,
             supportsExceptionInfoRequest: true,
             supportsExceptionOptionsRequest: true,
+            supportsSetVariable: true,
+            supportsSetExpression: true,
+            supportsLoadedSourcesRequest: true,
+            supportsModulesRequest: true,
             exceptionBreakpointFilters: [
               { filter: 'exceptions', label: 'All Exceptions' },
               { filter: 'uncaught', label: 'Uncaught Exceptions' },
@@ -271,6 +300,42 @@ export class DAPAdapter {
           break;
         }
 
+        case 'setVariable': {
+          const body = await this.#checked('setVariable', args);
+          this.response(request, { value: body.value, type: body.type, variablesReference: body.variablesReference ?? 0 });
+          break;
+        }
+
+        case 'setExpression': {
+          const body = await this.#checked('setExpression', args);
+          this.response(request, { value: body.value, type: body.type, variablesReference: body.variablesReference ?? 0 });
+          break;
+        }
+
+        case 'source': {
+          const path = args.source?.path ?? this.#pathByRef.get(args.source?.sourceReference ?? args.sourceReference);
+          if(!path) throw new Error('source: unknown source');
+          this.response(request, { content: (await this.#checked('source', { path })).content });
+          break;
+        }
+
+        case 'loadedSources': {
+          const list = (await this.#requireSession().request('loadedSources')).body ?? [];
+          this.response(request, { sources: list.map(({ path }) => this.#source(path)) });
+          break;
+        }
+
+        case 'modules': {
+          const list = (await this.#requireSession().request('modules')).body ?? [];
+          const start = args.startModule ?? 0;
+          const count = args.moduleCount || list.length;
+          this.response(request, {
+            modules: list.slice(start, start + count).map(({ name, native }) => ({ id: name, name, path: name, isUserCode: !native })),
+            totalModules: list.length,
+          });
+          break;
+        }
+
         case 'exceptionInfo': {
           const info = await this.#requireSession().exceptionInfo();
           this.response(request, { exceptionId: info.exceptionId, description: info.description, breakMode: info.breakMode, details: info.details });
@@ -285,7 +350,7 @@ export class DAPAdapter {
               name,
               line,
               column: column || 0,
-              source: filename ? { name: filename.slice(filename.lastIndexOf('/') + 1), path: filename } : undefined,
+              source: this.#source(filename),
             })),
             totalFrames: frames.length,
           });

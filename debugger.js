@@ -378,7 +378,7 @@ export class Debugger {
       const { child } = StartEngine(args, this.address, {
         listen: !this.listen,
         interpreter: this.interpreter,
-        env: this.env ?? process.env,
+        env: { ...(this.env ?? process.env), QUICKJS_DEBUG_KEEP_SOURCE: '1' },
         stdin: this.stdin ?? 'inherit',
         cwd: this.cwd ?? undefined,
       });

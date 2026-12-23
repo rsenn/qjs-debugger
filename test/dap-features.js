@@ -4,7 +4,7 @@
  * qjsm test/dap-features.js [interpreter]   # needs an engine with patches 011 and 012
  * ```
  *
- * Each case launches test/cases/features.js, sets one kind of breakpoint, and
+ * Needs an engine with patches 011-013. Each case launches test/cases/features.js, sets one kind of breakpoint, and
  * lists the `i` seen at every stop.
  */
 import { spawn } from 'child_process';
@@ -29,7 +29,9 @@ const pending = new Map(); /* request_seq -> resolve */
 const events = []; /* received events not yet consumed */
 const eventWaiters = [];
 
+const outputs = []; /* every DAP 'output' event body */
 function dispatch(msg) {
+  if(msg.type == 'event' && msg.event == 'output') outputs.push(msg.body);
   if(msg.type == 'response') pending.get(msg.request_seq)?.(msg);
   else if(msg.type == 'event') {
     const i = eventWaiters.findIndex(w => w.name == msg.event);
@@ -109,10 +111,11 @@ osSetTimeout(() => {
 
 
 /* run one launch: configure(), then continue through every stop, collecting `i` and the reason */
-async function run(configure) {
+let target = program;
+async function run(configure, onStop) {
   start();
   const init = await request('initialize', { adapterID: 'qjs', linesStartAt1: true, columnsStartAt1: true });
-  await request('launch', { program, interpreter, stopOnEntry: false });
+  await request('launch', { program: target, interpreter, stopOnEntry: false });
   await waitEvent('initialized');
   await configure(init);
   await request('configurationDone');
@@ -125,6 +128,7 @@ async function run(configure) {
     const v = await request('evaluate', { expression: 'typeof i == "number" ? i : -1', frameId: top.id, context: 'repl' });
     const rec = { reason: e.body.reason, line: top.line, i: v.body?.result };
     if(e.body.reason == 'exception') rec.info = (await request('exceptionInfo', { threadId: e.body.threadId })).body;
+    if(onStop) rec.extra = await onStop(top, e);
     out.push(rec);
     await request('continue', { threadId: e.body.threadId });
   }
@@ -182,5 +186,50 @@ check('exceptionOptions never', r.length == 0, JSON.stringify(r));
 
 const ex = (await run(() => request('setExceptionBreakpoints', { filters: ['exceptions'] })))[0].info;
 check('exceptionInfo body', ex?.exceptionId && ex.description && ex.breakMode == 'always' && ex.details?.message == 'caught' && ex.details?.typeName, JSON.stringify(ex));
+
+/* group 2: variables, sources, modules, output */
+target = join(here, 'cases', 'vars.js');
+r = await run(
+  () => request('setFunctionBreakpoints', { breakpoints: [{ name: 'work' }, { name: 'ev' }] }),
+  async (top, e) => {
+    const x = {};
+    if(top.name == 'work') {
+      const scopes = (await request('scopes', { frameId: top.id })).body.scopes;
+      const ref = scopes[0].variablesReference;
+      const sv = await request('setVariable', { variablesReference: ref, name: 'local', value: '40 + 2', frameId: top.id });
+      x.setVariable = sv.body;
+      x.after = (await request('evaluate', { expression: 'local', frameId: top.id, context: 'repl' })).body?.result;
+      x.bad = await request('setVariable', { variablesReference: ref, name: 'local', value: 'nope.x', frameId: top.id });
+      x.setExpression = (await request('setExpression', { frameId: top.id, expression: 'counter', value: '100' })).body;
+      const o = (await request('evaluate', { expression: 'obj', frameId: top.id, context: 'repl' })).body;
+      x.prop = (await request('setVariable', { variablesReference: o.variablesReference, name: 'a', value: '7' })).body;
+      x.modules = await request('modules', {});
+      x.modulesPaged = await request('modules', { startModule: 1, moduleCount: 1 });
+      x.loaded = await request('loadedSources', {});
+      x.source = await request('source', { source: { path: target } });
+      x.frames = (await request('stackTrace', { threadId: e.body.threadId })).body.stackFrames;
+    } else {
+      x.frames = (await request('stackTrace', { threadId: e.body.threadId })).body.stackFrames;
+      x.ref = x.frames[0].source?.sourceReference;
+      x.byRef = await request('source', { sourceReference: x.ref });
+      x.byRefSource = await request('source', { source: { sourceReference: x.ref } });
+    }
+    return x;
+  },
+);
+const w = r.find(s => s.extra?.setVariable)?.extra;
+check('setVariable local', w?.setVariable?.value == '42' && w.after == '42', JSON.stringify(w?.setVariable) + w?.after);
+check('setVariable error is an error response', w?.bad?.success === false && /not defined/.test(w.bad.message ?? ''), JSON.stringify(w?.bad));
+check('setExpression', w?.setExpression?.value == '100', JSON.stringify(w?.setExpression));
+check('setVariable object property', w?.prop?.value == '7', JSON.stringify(w?.prop));
+const mods = w?.modules?.body;
+check('modules', mods?.totalModules >= 2 && mods.modules.some(m => m.name == 'std' && m.isUserCode === false) && mods.modules.some(m => m.path == target && m.isUserCode), JSON.stringify(mods).slice(0, 300));
+check('modules paging', w?.modulesPaged?.body?.modules?.length == 1 && w.modulesPaged.body.totalModules == mods?.totalModules, JSON.stringify(w?.modulesPaged?.body));
+check('loadedSources', w?.loaded?.body?.sources?.some(x => x.path == target), JSON.stringify(w?.loaded?.body));
+check('source by path', /let counter = 5;/.test(w?.source?.body?.content ?? ''), JSON.stringify(w?.source?.body)?.slice(0, 100));
+const ev = r.find(s => s.extra?.ref !== undefined)?.extra;
+check('frame of eval code has a sourceReference', ev?.ref > 0 && ev.frames[0].source.name, JSON.stringify(ev?.frames?.[0]));
+check('source by sourceReference', /return v \+ 1;/.test(ev?.byRef?.body?.content ?? '') && ev.byRefSource?.body?.content == ev.byRef.body.content, JSON.stringify(ev?.byRef));
+check('output events', outputs.some(o => o.category == 'stdout' && /to stdout/.test(o.output)) && outputs.some(o => o.category == 'stderr' && /to stderr/.test(o.output)), JSON.stringify(outputs.slice(0, 6)));
 
 exit(failures ? 1 : 0);
