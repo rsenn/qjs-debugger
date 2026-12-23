@@ -12,7 +12,7 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   `continue`, `next`, `step`, `finish`, `backtrace`/`frame`/`up`/`down`,
   `print`, `display`/`undisplay` (watches), `info
   breakpoints|locals|stack|frame|display`, `list`, `catch`, `kill`,
-  `set args`, `set var`, `tbreak`, `break … if EXPR`, `watch`, `until`, `eval`, `call`,
+  `set args`, `set var`, `tbreak`, `trace LOC [if EXPR] [-- TEXT]` (a tracepoint: prints and keeps running), `break … if EXPR`, `watch`, `until`, `eval`, `call`,
   `echo`, `info source|program`, `file`, `--args` on the command line, empty line repeats the
   last stepping command, unique-prefix command matching and the usual
   single-letter aliases (`b`, `r`, `c`, `n`, `s`, `p`, `bt`, …).

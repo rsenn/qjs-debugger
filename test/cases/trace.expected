@@ -1,0 +1,24 @@
+(qjs-dbg) trace trace.js:3 if n > 0 -- n={n} sq={sq} bad={nope.x}
+Tracepoint 1 at trace.js:3 if n > 0
+(qjs-dbg) trace f
+Tracepoint 2 at trace.js:2
+(qjs-dbg) info breakpoints
+Num     Type           What
+1       tracepoint     trace.js:3 if n > 0 -- n={n} sq={sq} bad={nope.x} (0 hits)
+2       tracepoint     trace.js:2 (f) (0 hits)
+(qjs-dbg) run
+Starting program: qjsm trace.js
+Trace 2, f () at trace.js:2
+Trace 2, f () at trace.js:2
+Trace 1, f () at trace.js:3: n=1 sq=1 bad=ReferenceError: 'nope' is not defined
+Trace 2, f () at trace.js:2
+Trace 1, f () at trace.js:3: n=2 sq=4 bad=ReferenceError: 'nope' is not defined
+Trace 2, f () at trace.js:2
+Trace 1, f () at trace.js:3: n=3 sq=9 bad=ReferenceError: 'nope' is not defined
+total 18
+[Inferior (process N) exited normally]
+(qjs-dbg) info breakpoints
+Num     Type           What
+1       tracepoint     trace.js:3 if n > 0 -- n={n} sq={sq} bad={nope.x} (3 hits)
+2       tracepoint     trace.js:2 (f) (4 hits)
+(qjs-dbg) quit

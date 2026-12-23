@@ -41,7 +41,7 @@ const FRAME_MS = 33;
 const SCROLL_LINES = 3;
 const BORDER_GRAB = 4; /* px on either side of a pane border */
 const STRIP_W = 14; /* width of the retracted tree pane */
-const MIN_TREE_W = 120;
+const MIN_TREE_W = 150;
 
 /* GLFW standard cursor shapes (the module exports no constants for them) */
 const CURSOR_SHAPES = { arrow: 0x36001, ibeam: 0x36002, hand: 0x36004, hresize: 0x36005, vresize: 0x36006 };
@@ -449,7 +449,9 @@ class GuiApp {
         } else if(app.treeToggleHit(x, y)) {
           app.toggleTree();
         } else if(app.treeModeHit(x, y)) {
-          app.setTreeMode(app.treeModeHit(x, y));
+          const hit = app.treeModeHit(x, y);
+          if(hit == 'sort') app.tree.sorted = !app.tree.sorted;
+          else app.setTreeMode(hit);
         } else if(content.tree && contains(content.tree, x, y)) {
           const row = app.tree.rowAt(content.tree, x, y);
           if(row?.dir) app.tree.toggle(row);
@@ -566,7 +568,7 @@ class GuiApp {
     this.tree.mode = mode;
   }
 
-  /** The 'all' / 'imports' label under (x, y) in the tree title bar, or null. */
+  /** The 'sort' / 'all' / 'imports' label under (x, y) in the tree title bar, or null. */
   treeModeHit(x, y) {
     const t = this.panes.tree;
     const { charW, pad, titleH } = metrics;
@@ -575,6 +577,7 @@ class GuiApp {
     const right = t.x + t.w - 3 * charW - pad - 2 * charW; /* left of the chevron */
     const impX = right - 7 * charW;
     const allX = impX - 4 * charW;
+    if(x >= allX - 5 * charW && x < allX - charW) return 'sort';
     if(x >= impX && x < right) return 'imports';
     if(x >= allX && x < impX - charW) return 'all';
     return null;
@@ -680,8 +683,9 @@ class GuiApp {
       this.content.tree = panel(vg, t, 'Files');
       text(vg, t.x + t.w - 2 * charW - pad, t.y + pad, '<', colors.titleFg);
 
-      /* view switch: the active label is lit */
+      /* sort toggle and view switch: an active label is lit */
       const right = t.x + t.w - 3 * charW - pad - 2 * charW;
+      text(vg, right - 16 * charW, t.y + pad, 'sort', this.tree.sorted ? colors.accent : colors.titleFg);
       text(vg, right - 11 * charW, t.y + pad, 'all', this.tree.mode == 'all' ? colors.accent : colors.titleFg);
       text(vg, right - 7 * charW, t.y + pad, 'imports', this.tree.mode == 'imports' ? colors.accent : colors.titleFg);
       this.tree.draw(this, this.content.tree);

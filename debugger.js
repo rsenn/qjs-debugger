@@ -227,6 +227,7 @@ export class Debugger {
     start: ['cmdStart', 'start -- run to a temporary breakpoint on main() (or the first statement)', false],
     starti: ['cmdStarti', 'starti -- run and stop at program entry', false],
     break: ['cmdBreak', 'break [FILE:]LINE | FUNCTION | Class.prototype.method [if EXPR] -- set breakpoint (b)', false],
+    trace: ['cmdTrace', 'trace LOCATION [if EXPR] [-- TEXT] -- print TEXT ({expr} is replaced by its value) at LOCATION and keep running', false],
     tbreak: ['cmdTbreak', 'tbreak LOCATION [if EXPR] -- set a one-shot breakpoint', false],
     condition: ['cmdCondition', 'condition NUM [EXPR] -- stop at breakpoint NUM only when EXPR is true; without EXPR make it unconditional', false],
     watch: ['cmdWatch', 'watch EXPR -- stop when EXPR changes (software watchpoint: checked after every statement)', false],
@@ -543,6 +544,36 @@ export class Debugger {
     }
   }
 
+  /** `{expr}` in a tracepoint's text replaced by its value in the top frame; a failing expr gives `<error: ...>` */
+  async #expandTrace(text) {
+    let out = '';
+
+    for(const part of text.split(/(\{[^{}]*\})/)) {
+      if(!/^\{[^{}]+\}$/.test(part)) {
+        out += part;
+        continue;
+      }
+
+      try {
+        const body = await this.session.evaluate(part.slice(1, -1), 0);
+        out += `${body?.result ?? body?.value}`;
+      } catch(e) {
+        out += `<error: ${e.message}>`;
+      }
+    }
+
+    return out;
+  }
+
+  /** a tracepoint was reached: print its line, report a 'trace' record, count the hit; the program keeps running */
+  async #tracepointHit(bp, f) {
+    bp.hits = (bp.hits ?? 0) + 1;
+
+    const text = bp.text != null ? await this.#expandTrace(bp.text) : '';
+    this.print(`Trace ${bp.num}, ${f.name ?? '??'} () at ${f.filename ?? '??'}:${f.line ?? '?'}${bp.text != null ? ': ' + text : ''}`);
+    this.report({ type: 'trace', breakpoint: bp.num, text, ...Debugger.frameRecord(f, 0) });
+  }
+
   /* the watched expression's current text; an exception (out of scope, not yet initialised) leaves the old value */
   async #watchValue(w) {
     try {
@@ -593,7 +624,11 @@ export class Debugger {
       if(ev.reason == 'breakpoint') {
         const hits = this.#breakpointsAt(f);
         let hold = !hits.length;
-        for(const bp of hits) if(!bp.condition || (await this.#conditionHolds(bp))) hold = true;
+        for(const bp of hits)
+          if(!bp.condition || (await this.#conditionHolds(bp))) {
+            if(bp.trace) await this.#tracepointHit(bp, f);
+            else hold = true;
+          }
         if(!hold) {
           command = 'continue';
           continue;
@@ -897,7 +932,7 @@ export class Debugger {
 
   /** shape of a breakpoint in records */
   static breakpointRecord(b) {
-    return { num: b.num, file: b.file, line: b.line, spec: b.spec, ...(b.condition ? { condition: b.condition } : {}), ...(b.temp ? { temp: true } : {}) };
+    return { num: b.num, file: b.file, line: b.line, spec: b.spec, ...(b.trace ? { trace: true, ...(b.text != null ? { text: b.text } : {}), hits: b.hits ?? 0 } : {}), ...(b.condition ? { condition: b.condition } : {}), ...(b.temp ? { temp: true } : {}) };
   }
 
   /**
@@ -909,7 +944,7 @@ export class Debugger {
    * dbg.break('f', { condition: 'a > 5' }) // function name, only when a > 5
    * ```
    */
-  break(spec, { condition, temp = false } = {}) {
+  break(spec, { condition, temp = false, trace = false, text } = {}) {
     if(!spec) {
       const f = this.stack[this.currentFrame];
       if(!f) {
@@ -925,9 +960,9 @@ export class Debugger {
       return null;
     }
 
-    const bp = { num: this.nextBpNum++, ...loc, spec, ...(condition ? { condition } : {}), ...(temp ? { temp: true } : {}) };
+    const bp = { num: this.nextBpNum++, ...loc, spec, ...(condition ? { condition } : {}), ...(temp ? { temp: true } : {}), ...(trace ? { trace: true, text } : {}) };
     this.breakpoints.push(bp);
-    this.print(`${temp ? 'Temporary breakpoint' : 'Breakpoint'} ${bp.num} at ${bp.file}:${bp.line}${condition ? ` if ${condition}` : ''}`);
+    this.print(`${trace ? 'Tracepoint' : temp ? 'Temporary breakpoint' : 'Breakpoint'} ${bp.num} at ${bp.file}:${bp.line}${condition ? ` if ${condition}` : ''}`);
     this.#sendBreakpoints(bp.file);
     return Debugger.breakpointRecord(bp);
   }
@@ -941,6 +976,26 @@ export class Debugger {
   cmdBreak(arg) {
     const [spec, options] = Debugger.parseBreak(arg);
     const breakpoint = this.break(spec, options);
+    return breakpoint ? { breakpoint } : undefined;
+  }
+
+  /**
+   * trace: a breakpoint that does not stop: it prints its text and the program runs on.
+   *
+   * ```js
+   * dbg.trace('f.js:10', { text: 'a={a} b={b}' });  // {expr} is evaluated in the top frame
+   * dbg.trace('g', { condition: 'n > 3' });         // function name, just the location line
+   * ```
+   */
+  trace(spec, options = {}) {
+    return this.break(spec, { ...options, trace: true });
+  }
+
+  /** `trace LOCATION [if EXPR] [-- TEXT]` */
+  cmdTrace(arg) {
+    const m = arg.match(/^(.*?)(?:\s+--\s(.*))?$/s);
+    const [spec, options] = Debugger.parseBreak(m[1]);
+    const breakpoint = this.trace(spec, { ...options, ...(m[2] != null ? { text: m[2] } : {}) });
     return breakpoint ? { breakpoint } : undefined;
   }
 
@@ -1381,7 +1436,7 @@ export class Debugger {
         return { breakpoints, watchpoints };
       }
       this.print('Num     Type           What');
-      for(const b of this.breakpoints) this.print(`${String(b.num).padEnd(8)}${b.temp ? 'tbreakpoint    ' : 'breakpoint     '}${b.file}:${b.line}${b.spec != `${b.file}:${b.line}` ? ` (${b.spec})` : ''}${b.condition ? ` if ${b.condition}` : ''}`);
+      for(const b of this.breakpoints) this.print(`${String(b.num).padEnd(8)}${b.trace ? 'tracepoint     ' : b.temp ? 'tbreakpoint    ' : 'breakpoint     '}${b.file}:${b.line}${b.spec != `${b.file}:${b.line}` ? ` (${b.spec})` : ''}${b.condition ? ` if ${b.condition}` : ''}${b.trace && b.text != null ? ` -- ${b.text}` : ''}${b.trace ? ` (${b.hits ?? 0} hits)` : ''}`);
       for(const w of this.watches) this.print(`${String(w.num).padEnd(8)}watchpoint     ${w.expr}`);
       return { breakpoints, watchpoints };
     } else if(is('locals')) {

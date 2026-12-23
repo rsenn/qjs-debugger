@@ -89,7 +89,8 @@ Panes must never await. On every stop the controller builds a
                        it back), eased over a few frames; the border drags.
                        The `all` / `imports` labels in its title switch
                        between the directory tree and a flat list of the
-                       files the program reaches by imports.
+                       files the program reaches by imports; `sort` toggles
+                       name order (directories first) vs. natural order.
       stack-pane.js    backtrace rows; click selects frame (updates
                        snapshot.frame, source pane follows)
       vars-pane.js     locals/closure/globals sections as an indented tree

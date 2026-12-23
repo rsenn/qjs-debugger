@@ -31,6 +31,7 @@ export class DAPAdapter {
   #send;
   #seq = 0;
   #threadId;
+  #logpoints = new Map(); /* path -> Map(line -> logMessage) */
   #resuming = 0; /* resume requests (continue/next/...) whose response has not been sent yet */
   #deferred = []; /* execution-state events held back until then */
   #holding = false; /* the response went out, the held events follow after `holdDelay` */
@@ -75,12 +76,48 @@ export class DAPAdapter {
       this.#stateEvent('terminated', {});
     };
 
-    session.on('stopped', ev => {
-      if(ev.reason != 'entry') this.#stateEvent('stopped', { reason: ev.reason, threadId: this.#threadId, description: ev.description, text: ev.text });
+    session.on('stopped', async ev => {
+      if(ev.reason == 'entry') return;
+      if(ev.reason == 'breakpoint' && (await this.#logpointStop())) return;
+      this.#stateEvent('stopped', { reason: ev.reason, threadId: this.#threadId, description: ev.description, text: ev.text });
     });
     session.on('terminated', sendTerminated);
     session.on('aborted', sendTerminated);
     return this;
+  }
+
+  /**
+   * a breakpoint stop on a logpoint (DAP `logMessage`): the message goes to the client's
+   * console with `{expr}` replaced by its value, the program keeps running; returns true
+   * when the stop was one (no 'stopped' event then).
+   */
+  async #logpointStop() {
+    if(!this.#logpoints.size) return false;
+
+    try {
+      const session = this.#requireSession();
+      const top = (await session.stackTrace())[0];
+      const message = this.#logpoints.get(top?.filename)?.get(top.line);
+      if(message === undefined) return false;
+
+      let output = '';
+      for(const part of message.split(/(\{[^{}]+\})/)) {
+        if(!/^\{[^{}]+\}$/.test(part)) output += part;
+        else
+          try {
+            const body = await session.evaluate(part.slice(1, -1), top.id ?? 0);
+            output += `${body?.result ?? body?.value}`;
+          } catch(e) {
+            output += `<error: ${e.message}>`;
+          }
+      }
+
+      this.event('output', { category: 'console', output: output + '\n', source: { path: top.filename }, line: top.line });
+      session.continue().catch(() => {});
+      return true;
+    } catch(e) {
+      return false;
+    }
   }
 
   #requireSession() {
@@ -144,6 +181,7 @@ export class DAPAdapter {
           this.response(request, {
             supportsEvaluateForHovers: true,
             supportsConfigurationDoneRequest: true,
+            supportsLogPoints: true,
             supportsCompletionsRequest: true,
             completionTriggerCharacters: ['.', '['],
             supportsTerminateRequest: true,
@@ -187,7 +225,12 @@ export class DAPAdapter {
         case 'setBreakpoints': {
           const path = args.source?.path;
           const breakpoints = (args.breakpoints ?? []).map(b => ({ line: b.line, column: b.column }));
-          if(path) await this.#requireSession().breakpoints(path, breakpoints);
+          if(path) {
+            const logs = new Map((args.breakpoints ?? []).filter(b => b.logMessage != null).map(b => [b.line, b.logMessage]));
+            if(logs.size) this.#logpoints.set(path, logs);
+            else this.#logpoints.delete(path);
+            await this.#requireSession().breakpoints(path, breakpoints);
+          }
           this.response(request, { breakpoints: breakpoints.map(b => ({ ...b, verified: true })) });
           break;
         }

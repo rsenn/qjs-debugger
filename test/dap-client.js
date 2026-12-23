@@ -95,12 +95,14 @@ check('initialize', init.success);
 /* the adapter answers launch once the engine is attached; breakpoints need that session */
 await request('launch', { program, interpreter, stopOnEntry: false });
 await waitEvent('initialized');
-const bps = await request('setBreakpoints', { source: { path: program }, breakpoints: [{ line: 3 }] });
+const bps = await request('setBreakpoints', { source: { path: program }, breakpoints: [{ line: 2, logMessage: 'a={a} sum={a + 1}' }, { line: 3 }] });
 check('setBreakpoints', bps.success);
 await request('configurationDone');
 
 const stopped = await waitEvent('stopped');
 check('stopped on breakpoint', stopped.body.reason == 'breakpoint', JSON.stringify(stopped.body));
+
+check('logpoint output, no stop there', events.some(e => e.event == 'output' && /a=20 sum=21/.test(e.body?.output ?? '')), JSON.stringify(events));
 
 const stack = await request('stackTrace', { threadId: stopped.body.threadId });
 const top = stack.body?.stackFrames?.[0];

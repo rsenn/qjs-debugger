@@ -44,6 +44,7 @@ One JSON object per line on stdout, each with a `type`.
 | type | when | keys |
 | --- | --- | --- |
 | `stopped` | the program stopped | `reason`, `file`, `line`, `function`, `frame`, `source`, `stack`, `locals`, `displays?`, `breakpoint?`, `watchpoint?` |
+| `trace` | a tracepoint was reached (the program keeps running) | `breakpoint`, `text`, `frame`, `function`, `file`, `line` |
 | `exited` | the program ended | `code`, `signal`, `pid?`; `killed: true` after `kill` |
 | `output` | the program wrote | `stream` (`stdout` or `stderr`), `data` |
 | `result` | every command, once, last | `command`, `ok`, then `error` or command specific keys |
@@ -71,7 +72,7 @@ Result payloads by command:
 | command | keys |
 | --- | --- |
 | `run` `start` `starti` `continue` `next` `step` `finish` `until` | `state` (`stopped`/`exited`), `reason`, `file`, `line`, `function` or `code`, `signal` |
-| `break` `tbreak` `condition` | `breakpoint: { num, file, line, spec, condition?, temp? }` |
+| `break` `tbreak` `trace` `condition` | `breakpoint: { num, file, line, spec, condition?, temp?, trace?, text?, hits? }` |
 | `watch` | `watchpoint: { num, expr, value? }` |
 | `delete` | `deleted: [num]` |
 | `print` `eval` `call` `set var` | `expr`, `value` (typed: number, boolean, null, string), `text`, `valueType`; `n` for print; `exception: true` if the expression threw |
@@ -93,6 +94,7 @@ A failed command gives `{"type":"result","command":"print","ok":false,"error":"T
 | `break LOC if EXPR` | stop only when EXPR is true (checked by the debugger, so a false condition costs one round trip) |
 | `condition NUM [EXPR]` | set, change or (no EXPR) remove the condition of breakpoint NUM. While stopped, EXPR is tried once: a SyntaxError is refused, other errors are accepted (the variable may only exist at the breakpoint) |
 | `tbreak LOC [if EXPR]` | one-shot breakpoint |
+| `trace LOC [if EXPR] [-- TEXT]` | tracepoint: prints `Trace N, fn () at file:line: TEXT` (`{expr}` in TEXT is replaced by its value in the top frame) and continues; VS Code logpoints (`logMessage`) behave the same |
 | `watch EXPR` | software watchpoint: while one exists, `continue` runs statement by statement (`next`) and stops when EXPR's text changes. Slow; EXPR is evaluated in the innermost frame |
 | `until [LOC]` | run to LOC; without it, `next` until the line is past the current one (leaves loops) |
 | `eval EXPR` | print the bare value (no `$N`) |
@@ -127,12 +129,12 @@ const end = await dbg.continue();            // { type: 'exited', code, signal }
 | `new Debugger({ interpreter, address, listen, transport, quiet })` | `quiet` silences the text output; records still arrive through `on()` |
 | `launch(program, args?, { run? })` | start and stop at entry (`run: true`: continue to the first stop or exit); returns the record |
 | `condition(num, expr?)` | async; set or (no expr) clear a breakpoint's condition; returns the record, `null` on failure |
-| `break(spec, { condition?, temp? })`, `tbreak(spec)` | returns the breakpoint record, `null` if the location is unknown (`dbg.lastError` has the message) |
+| `break(spec, { condition?, temp?, trace?, text? })`, `tbreak(spec)`, `trace(spec, { condition?, text? })` | returns the breakpoint record, `null` if the location is unknown (`dbg.lastError` has the message) |
 | `continue()` `next()` `step()` `finish()` `until(loc?)` | resume; resolve with the next `stopped` or `exited` record |
 | `eval(expr)` | `{ value, text, type, exception? }`; throws if the program is not stopped |
 | `backtrace()`, `locals(frame?)` | frames / variables of the last stop |
 | `execute(line)` | run one command line as the REPL would; its `result` record goes to `on('result')` |
-| `on(name, fn)` | `stopped`, `exited`, `output`, `result`; returns the unsubscribe function |
+| `on(name, fn)` | `stopped`, `exited`, `output`, `trace`, `result`; returns the unsubscribe function |
 | `close()` | kill the debuggee |
 | `exitCode` | exit status of the last run (128+N for a signal), `null` before |
 

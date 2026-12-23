@@ -23,6 +23,7 @@ export class TreePane {
   #total = 0;
   expanded = new Set();
   mode = 'all'; /* 'all' | 'imports' */
+  sorted = true; /* by name (directories first), else listing / import order */
   imports = []; /* source file names of the 'imports' view */
 
   constructor(root) {
@@ -30,7 +31,7 @@ export class TreePane {
     this.expanded.add(this.root);
   }
 
-  /** Entries of `dir`: directories first, then files, each by name; dot entries hidden. */
+  /** Entries of `dir` in readdir order; dot entries hidden. */
   #list(dir) {
     let list = this.#children.get(dir);
     if(list) return list;
@@ -41,8 +42,7 @@ export class TreePane {
         .map(name => {
           const path = join(dir, name);
           return { name, path, dir: !!isDirectory(path) };
-        })
-        .sort((a, b) => b.dir - a.dir || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        });
     } catch(e) {
       list = [];
     }
@@ -56,17 +56,24 @@ export class TreePane {
     this.imports = files;
   }
 
+  /** `list` by name, directories first, when sorting is on. */
+  #order(list) {
+    return this.sorted ? [...list].sort((a, b) => b.dir - a.dir || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) : list;
+  }
+
   /** Visible rows, depth first: [{ name, path, dir, depth, open }]. */
   rows() {
-    if(this.mode == 'imports')
-      return this.imports.map(file => {
+    if(this.mode == 'imports') {
+      const list = this.imports.map(file => {
         const path = resolve(file);
         return { name: path.startsWith(this.root + '/') ? relative(this.root, path) : path, path, dir: false, depth: 0, open: false };
       });
+      return this.sorted ? list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) : list;
+    }
 
     const rows = [];
     const walk = (dir, depth) => {
-      for(const e of this.#list(dir)) {
+      for(const e of this.#order(this.#list(dir))) {
         const open = e.dir && this.expanded.has(e.path);
         rows.push({ ...e, depth, open });
         if(open) walk(e.path, depth + 1);
