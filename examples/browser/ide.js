@@ -69,8 +69,19 @@ function highlightLine(line) {
    gutter just issues `break`/`delete`, and the table comes back as an event */
 let bpList = [];
 
+/* gutter gestures: click toggles a breakpoint, shift-click edits its condition, ctrl/cmd-click
+   toggles a tracepoint (prints and keeps running), ctrl/cmd-shift-click prefills `trace` with a message */
 function toggleBreakpoint(filename, line, e) {
   const bp = bpList.find(b => b.file === filename && b.line === line);
+
+  if(e?.ctrlKey || e?.metaKey) {
+    if(bp) command(`delete ${bp.num}`, false);
+    else if(e.shiftKey) {
+      cmdInput.value = `trace ${filename}:${line} -- `;
+      cmdInput.focus();
+    } else command(`trace ${filename}:${line}`, false);
+    return;
+  }
 
   /* shift-click: edit the condition on the command line */
   if(e?.shiftKey) {
@@ -86,7 +97,8 @@ function markBreakpoint(row, line) {
   const bp = bpList.find(b => b.file === curFile && b.line === line);
   row.classList.toggle('breakpoint', !!bp);
   row.classList.toggle('conditional', !!bp?.condition);
-  row.title = bp?.condition ? `if ${bp.condition}` : '';
+  row.classList.toggle('tracepoint', !!bp?.trace);
+  row.title = bp?.trace ? `trace${bp.condition ? ` if ${bp.condition}` : ''}${bp.text != null ? `: ${bp.text}` : ''} (${bp.hits ?? 0} hits)` : bp?.condition ? `if ${bp.condition}` : '';
 }
 
 function applyState({ breakpoints, program: main, sources: files }) {

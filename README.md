@@ -143,6 +143,11 @@ from `GET /tree[?path=DIR]` (JSON `{ root, path, entries: [{ name, dir }] }`,
 refused outside the working directory), `imports` only the files reachable by
 imports; `sort` toggles name order.
 
+The source gutter: click toggles a breakpoint, Shift-click edits its condition on
+the command line, Ctrl/Cmd-click toggles a tracepoint (hollow blue square; it
+prints and keeps running), Ctrl/Cmd+Shift-click prefills `trace FILE:LINE -- `
+so you can add a message with `{expr}` values.
+
 ## VS Code extension
 
 This directory is also a self-contained VS Code extension: it registers
