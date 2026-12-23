@@ -59,7 +59,7 @@ printf 'quit\n' > "$here/pid.dbg"
 qjsm "$here/attach-target.js" > /dev/null 2>&1 < /dev/null &
 target=$!
 sleep 1
-out=$(timeout 20 qjsm "$root/qjs-debugger.js" --plain --pid "$target" -x "$here/pid.dbg" 2>&1)
+out=$(timeout 20 qjsm "$root/qjs-debugger.js" --plain --timeout 3 --pid "$target" -x "$here/pid.dbg" 2>&1) # the stand-in never sends the entry stop: the timeout ends it
 kill "$target" 2>/dev/null
 wait "$target" 2>/dev/null
 case $out in *"process $target is waiting on 127.0.0.1:"*) check attach-pid ok ;; *) check attach-pid bad "($out)" ;; esac

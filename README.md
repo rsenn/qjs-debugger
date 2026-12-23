@@ -120,9 +120,13 @@ repl and gui modes), if its runtime has debugger-on-signal (quickjs patch
 The debugger checks that the process exists and has a handler for the signal
 (`--force` skips that check; without a handler the signal kills the process),
 sends the signal, finds the new LISTEN socket of the pid in `/proc` (a few
-seconds at most), connects to it and runs to the entry stop. One client per
-signal: the target's listener closes after the first connection. Batch mode
-(`-x`) connects with its own `run` command.
+seconds at most), connects to it and stops at the entry, like `gdb -p` (batch
+mode too: the commands start on the stopped process). `run` then means
+`continue`; quitting detaches and the process goes on. One client per signal:
+the target's listener closes after the first connection; a listener left
+waiting by an earlier attempt is reused, no signal is sent. Breakpoints and
+steps only take effect in functions entered after the attach: a frame that is
+already running keeps its non-debug dispatch.
 
 `server` mode serves qjs-lws's
 [examples/debugger](https://github.com/rsenn/qjs-lws) browser UI

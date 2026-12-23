@@ -157,6 +157,7 @@ export class Debugger {
     this.address = address;
     this.listen = listen; /* true: we accept, engine connects out; false: engine listens, we connect */
     this.transport = transport;
+    this.attached = false; /* attached to a running process by pid: `run` can only continue it */
     this.external = false; /* don't spawn the debuggee: wait for (or connect to) a process started elsewhere */
     this.cwd = null; /* engine child's working directory; null: inherit ours */
 
@@ -881,11 +882,19 @@ export class Debugger {
     return { program: this.program };
   }
 
+  /** attached by pid: the process is already running, so run/start mean continue */
+  #attachedContinue() {
+    this.print('Attached to a running process: continuing (run and start only launch a program).');
+    return this.cmdContinue();
+  }
+
   async cmdRun(arg) {
+    if(this.attached && this.session) return this.#attachedContinue();
     return this.#outcome(await this.#start(arg, true));
   }
 
   async cmdStart(arg) {
+    if(this.attached && this.session) return this.#attachedContinue();
     /* gdb semantics: temporary breakpoint on main() and run. Without a
        main() in the primary source, stop at the first top-level
        statement instead (the entry stop). */

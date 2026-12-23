@@ -96,7 +96,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  *   boolean  options.force     send the signal even when no handler is installed
  *   number   options.timeout   ms to wait for the listener (default 5000)
  *
- *   returns  { host, port }    host is 127.0.0.1 when the listener is on it
+ *   returns  { host, port, reused? }  host is 127.0.0.1 when the listener is on it; reused: true
+ *                              when the process was already blocked in accept() (no signal sent)
  *   throws   Error             with the reason: bad pid, not Linux, no handler, no listener
  */
 export async function attachByPid(pid, { signal = 'USR1', force = false, timeout = TIMEOUT_MS } = {}) {
@@ -110,6 +111,13 @@ export async function attachByPid(pid, { signal = 'USR1', force = false, timeout
 
   const before = listeningPorts(pid);
   if(!before) throw new Error(`cannot read /proc/${pid}/fd (not your process?)`);
+
+  /* a listener from an earlier attempt that nobody accepted: the target is blocked in accept() and
+     ignores further signals, so connect to that one instead of waiting for a new one */
+  if(before.length && /accept/.test(procText(`/proc/${pid}/wchan`) ?? '')) {
+    const waiting = before.find(l => l.host == '127.0.0.1') ?? before[0];
+    return { ...waiting, reused: true };
+  }
 
   if(!force && hasHandler(pid, sig) === false)
     throw new Error(

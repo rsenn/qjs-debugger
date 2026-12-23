@@ -97,7 +97,7 @@ function LineReader(fd) {
  * command failed, else the debuggee's exit status (128+N when killed by
  * signal N), else 0.
  */
-async function StartBatch(dbg, { source = '-', json = false, strict = false, timeout = 0 } = {}) {
+async function StartBatch(dbg, { source = '-', json = false, strict = false, timeout = 0, preamble = null } = {}) {
   const write = s => (stdout.puts(s), stdout.flush());
   dbg.completion = false;
 
@@ -134,6 +134,17 @@ async function StartBatch(dbg, { source = '-', json = false, strict = false, tim
     }, timeout * 1000);
 
   const reader = LineReader(fd);
+
+  /* attached by pid: connect and stop at the entry first, so the commands act on a stopped process */
+  if(preamble) {
+    if(!json) write(`(qjs-dbg) ${preamble}\n`);
+    try {
+      await dbg.execute(preamble);
+    } catch(err) {
+      if(!json) write(`${err?.message ?? err}\n`);
+    }
+    if(dbg.lastError !== null) failed = true;
+  }
 
   for(let line; (line = await reader.readLine()) !== null && status === null; ) {
     line = line.trim();
@@ -773,7 +784,7 @@ function main(...args) {
         listener => {
           /* the target blocks in accept() until we connect, so connect right away */
           address = `${listener.host}:${listener.port}`;
-          puts(`${name}: process ${pid} is waiting on ${address}\n`);
+          puts(`${name}: process ${pid} ${listener.reused ? 'already has a listener waiting' : 'is waiting'} on ${address}\n`);
           listen = false;
           external = true;
           start(true);
@@ -782,7 +793,7 @@ function main(...args) {
       );
   } else start(false);
 
-  function start(autoRun) {
+  function start(attaching) {
   /* dap mode reserves stdout for the DAP stream; everything console-ish goes to stderr */
   globalThis.console = new Console(mode == 'dap' ? process.stderr : process.stdout, {
     inspectOptions: { colors: !(plain || json || batch !== null), depth: 4, compact: 2, maxArrayLength: 100 },
@@ -791,11 +802,12 @@ function main(...args) {
   const dbg = new Debugger({ interpreter, address, listen, transport });
   if(program !== null) dbg.setProgram(program, programArgs);
   dbg.external = external || (program === null && (mode == 'repl' || mode == 'gui'));
+  dbg.attached = !!attaching;
 
   switch (mode) {
     case 'repl':
       if(batch !== null || plain || json) {
-        StartBatch(dbg, { source: batch ?? '-', json, strict, timeout }).catch(err => {
+        StartBatch(dbg, { source: batch ?? '-', json, strict, timeout, preamble: attaching ? 'starti' : null }).catch(err => {
           puts(`${name}: ${err?.message ?? err}\n`);
           exit(1);
         });
@@ -803,14 +815,14 @@ function main(...args) {
       }
       puts(`${name} (debugging ${interpreter}) -- type "help" for a list of commands.\n`);
       StartREPL(dbg);
-      if(autoRun) dbg.execute('run').catch(err => dbg.print(`${err?.message ?? err}`));
+      if(attaching) dbg.execute('starti').catch(err => dbg.print(`${err?.message ?? err}`));
       break;
 
     case 'gui':
       import('./gui/main.js')
         .then(({ StartGUI }) => {
           StartGUI(dbg);
-          if(autoRun) dbg.execute('run').catch(err => dbg.print(`${err?.message ?? err}`));
+          if(attaching) dbg.execute('starti').catch(err => dbg.print(`${err?.message ?? err}`));
         })
         .catch(err => {
           puts(`${name}: cannot start gui: ${err.message}\n`);
