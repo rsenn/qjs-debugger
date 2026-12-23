@@ -12,6 +12,7 @@
  *   qjs-debugger script.js
  *   qjs-debugger --args script.js arg1 arg2 ...
  *   qjs-debugger --batch cmds.txt --json script.js
+ *   qjs-debugger attach PID           (or --pid PID, --pid=PID)
  */
 import { spawn as spawnProcess } from 'child_process';
 import { readFileSync, readdirSync } from 'fs';
@@ -654,6 +655,7 @@ function StartDAP(dbg) {
 function Usage(name) {
   puts(`Usage: ${name} [OPTIONS] [SCRIPT.js]
        ${name} [OPTIONS] --args SCRIPT.js [ARGS...]
+       ${name} [OPTIONS] attach PID        (also: --pid PID, --pid=PID)
 
   -m, --mode MODE       repl | server | gui | dap  (default: repl)
   -a, --address ADDR    engine debug address (default: 127.0.0.1:9901)
@@ -675,6 +677,15 @@ function Usage(name) {
       --strict          batch: stop at the first failed command
       --timeout SECS    batch: kill the debuggee after SECS, exit status 124
   -i, --interpreter I   debuggee interpreter (default: qjs, qjsm-debugger: qjsm)
+      --pid PID         attach to a running qjs/qjsm process (Linux): send it
+                        a signal, find the debugger listener it opens on
+                        127.0.0.1 and connect to it (repl and gui modes).
+                        The process must be a quickjs build with debugger-on-
+                        signal; one client can attach per signal
+      --signal NAME     the signal to send: USR1 (default), USR2, HUP; match
+                        the target's QUICKJS_DEBUG_SIGNAL
+      --force           send the signal even if the process has no handler for
+                        it installed (it would be killed by it)
   -h, --help            show this help
 
 Batch exit status: the 'quit CODE' given, else 1 if a command failed, else
@@ -697,6 +708,9 @@ function main(...args) {
     json = false,
     strict = false,
     timeout = 0,
+    pid = null,
+    signal = 'USR1',
+    force = false,
     program = null,
     programArgs = [];
 
@@ -708,7 +722,11 @@ function main(...args) {
       program = args[++i] ?? null;
       programArgs = args.slice(i + 1);
       break;
-    } else if((m = arg.match(/^(?:-m|--mode)(?:=(.*))?$/))) mode = m[1] ?? args[++i];
+    } else if(i == 0 && arg == 'attach') pid = args[++i] ?? '';
+    else if((m = arg.match(/^--pid(?:=(.*))?$/))) pid = m[1] ?? args[++i] ?? '';
+    else if((m = arg.match(/^--signal(?:=(.*))?$/))) signal = m[1] ?? args[++i];
+    else if(arg == '--force') force = true;
+    else if((m = arg.match(/^(?:-m|--mode)(?:=(.*))?$/))) mode = m[1] ?? args[++i];
     else if((m = arg.match(/^(?:-a|--address)(?:=(.*))?$/))) address = m[1] ?? args[++i];
     else if((m = arg.match(/^(?:-p|--port)(?:=(.*))?$/))) port = +(m[1] ?? args[++i]);
     else if((m = arg.match(/^(?:-x|--batch)(?:=(.*))?$/))) batch = m[1] ?? args[++i];
@@ -739,6 +757,32 @@ function main(...args) {
     else programArgs.push(arg);
   }
 
+  const fail = text => {
+    puts(`${name}: ${text}\n`);
+    exit(1);
+  };
+
+  if(pid !== null) {
+    if(!/^\d+$/.test(pid)) fail(`attach: invalid pid '${pid}'`);
+    if(program !== null) fail('attach: a PID and a SCRIPT cannot be given together');
+    if(mode != 'repl' && mode != 'gui') fail(`attach: not supported in '${mode}' mode (repl, gui)`);
+
+    import('./attach.js')
+      .then(({ attachByPid }) => attachByPid(+pid, { signal, force }))
+      .then(
+        listener => {
+          /* the target blocks in accept() until we connect, so connect right away */
+          address = `${listener.host}:${listener.port}`;
+          puts(`${name}: process ${pid} is waiting on ${address}\n`);
+          listen = false;
+          external = true;
+          start(true);
+        },
+        err => fail(`attach: ${err?.message ?? err}`),
+      );
+  } else start(false);
+
+  function start(autoRun) {
   /* dap mode reserves stdout for the DAP stream; everything console-ish goes to stderr */
   globalThis.console = new Console(mode == 'dap' ? process.stderr : process.stdout, {
     inspectOptions: { colors: !(plain || json || batch !== null), depth: 4, compact: 2, maxArrayLength: 100 },
@@ -759,11 +803,15 @@ function main(...args) {
       }
       puts(`${name} (debugging ${interpreter}) -- type "help" for a list of commands.\n`);
       StartREPL(dbg);
+      if(autoRun) dbg.execute('run').catch(err => dbg.print(`${err?.message ?? err}`));
       break;
 
     case 'gui':
       import('./gui/main.js')
-        .then(({ StartGUI }) => StartGUI(dbg))
+        .then(({ StartGUI }) => {
+          StartGUI(dbg);
+          if(autoRun) dbg.execute('run').catch(err => dbg.print(`${err?.message ?? err}`));
+        })
         .catch(err => {
           puts(`${name}: cannot start gui: ${err.message}\n`);
           exit(1);
@@ -784,6 +832,7 @@ function main(...args) {
     default:
       puts(`${name}: unknown mode '${mode}' (repl, server, gui, dap)\n`);
       exit(1);
+  }
   }
 }
 

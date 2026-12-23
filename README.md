@@ -110,6 +110,20 @@ environment variable and let the debugger connect:
 (the reverse direction uses `QUICKJS_DEBUG_ADDRESS` with the debugger
 in its default listening mode).
 
+A process started without any `QUICKJS_DEBUG_*` can be attached by pid (Linux;
+repl and gui modes), if its runtime has debugger-on-signal (quickjs patch
+`010-sigusr1-ephemeral-port`):
+
+    qjsm-debugger attach 1234      # or: --pid 1234, --pid=1234
+    qjsm-debugger --pid 1234 --signal USR2   # target runs with QUICKJS_DEBUG_SIGNAL=USR2
+
+The debugger checks that the process exists and has a handler for the signal
+(`--force` skips that check; without a handler the signal kills the process),
+sends the signal, finds the new LISTEN socket of the pid in `/proc` (a few
+seconds at most), connects to it and runs to the entry stop. One client per
+signal: the target's listener closes after the first connection. Batch mode
+(`-x`) connects with its own `run` command.
+
 `server` mode serves qjs-lws's
 [examples/debugger](https://github.com/rsenn/qjs-lws) browser UI
 (copied to `examples/browser/`) — no separate server needed, and no

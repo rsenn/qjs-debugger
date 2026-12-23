@@ -21,7 +21,7 @@ message(\"Installed '\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/qjs-debugger'\")
 execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink qjs-debugger \$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/qjsm-debugger)")
 
 # support modules imported by the main script
-install(FILES debugger.js codec.js session.js engine-connection.js transport.js server-adapter.js vscode-dap.js
+install(FILES attach.js debugger.js codec.js session.js engine-connection.js transport.js server-adapter.js vscode-dap.js
               connector-lws.js connector-qjsnet.js client.js
         DESTINATION ${QJS_DEBUGGER_LIBDIR})
 

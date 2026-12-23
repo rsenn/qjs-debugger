@@ -53,6 +53,25 @@ wait
 grep -q '^\$1 = 20' "$here/attach2.out" && grep -q 'f () at f.js:3' "$here/attach2.out" && check attach-connect ok || check attach-connect bad "(see test/attach2.out)"
 rm -f "$here/attach.dbg" "$here/attach1.out" "$here/attach2.out"
 
+# attach by pid: signal a process, find its new listener, connect (a stand-in target; the real
+# runtime needs the quickjs patch 010-sigusr1-ephemeral-port). Refuses a pid without a handler.
+printf 'quit\n' > "$here/pid.dbg"
+qjsm "$here/attach-target.js" > /dev/null 2>&1 < /dev/null &
+target=$!
+sleep 1
+out=$(timeout 20 qjsm "$root/qjs-debugger.js" --plain --pid "$target" -x "$here/pid.dbg" 2>&1)
+kill "$target" 2>/dev/null
+wait "$target" 2>/dev/null
+case $out in *"process $target is waiting on 127.0.0.1:"*) check attach-pid ok ;; *) check attach-pid bad "($out)" ;; esac
+sleep 30 &
+target=$!
+out=$(qjsm "$root/qjs-debugger.js" attach "$target" 2>&1)
+kill -0 "$target" 2>/dev/null && alive=yes || alive=no
+kill "$target" 2>/dev/null
+wait "$target" 2>/dev/null
+case $out in *"no SIGUSR1 handler"*) [ $alive = yes ] && check attach-pid-no-handler ok || check attach-pid-no-handler bad "(process was killed)" ;; *) check attach-pid-no-handler bad "($out)" ;; esac
+rm -f "$here/pid.dbg"
+
 # DAP adapter and server mode
 if timeout 60 qjsm "$here/dap-client.js" "$interp" > /dev/null; then check dap ok; else check dap bad "(run: qjsm test/dap-client.js)"; fi
 if python3 -c 'import websockets' 2>/dev/null; then

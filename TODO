@@ -14,3 +14,6 @@
 
 - breakpoint file names: `Debugger.engineName()` maps a relative FILE:LINE to the absolute module name the engine uses;
   still missing is a test/cases entry that breaks in an imported module by relative path.
+- attach by pid (`attach.js`, `--pid`): only tested against a stand-in target (test/attach-target.js); verify with a real
+  runtime built with quickjs patch 010 (listener, entry stop, detach). No `ss -ltnp` fallback where /proc is missing (reports
+  "only supported on Linux"); not wired into `-m server` or `-m dap`.
