@@ -138,10 +138,12 @@ export class Debugger {
   lastError = null; /* message of the failed command, set by #fail(); null when it succeeded */
   env = null; /* environment for the spawned debuggee (default: our own) */
   stdin = null; /* stdio for the debuggee's stdin: 'inherit' (default), 'ignore' or 'pipe' */
+  captureOutput = false; /* opt-in: pipe the debuggee's stdout/stderr to printRaw and 'output' records; off: it writes to our terminal */
   exitCode = null; /* exit status of the debuggee after 'exited' (128+N for signal N) */
   lastStop = null; /* the most recent 'stopped' / 'exited' record */
 
   #sourceCache = new Map();
+  #capturing = false; /* the running child's stdio is piped */
   #closed = null;
   #listeners = new Map();
 
@@ -152,7 +154,8 @@ export class Debugger {
   echoSourceLine = true; /* print the stopped-at source line (off in GUI: the source pane shows it) */
   echoDisplays = true; /* print auto-displays at every stop (off in GUI: the watches pane shows them) */
 
-  constructor({ interpreter = 'qjs', address = '127.0.0.1:9901', listen = true, transport = SocketTransport, quiet = false } = {}) {
+  constructor({ interpreter = 'qjs', address = '127.0.0.1:9901', listen = true, transport = SocketTransport, quiet = false, captureOutput = quiet } = {}) {
+    this.captureOutput = captureOutput; /* library (quiet) use has no terminal to inherit: captured by default */
     this.interpreter = interpreter;
     this.address = address;
     this.listen = listen; /* true: we accept, engine connects out; false: engine listens, we connect */
@@ -191,6 +194,13 @@ export class Debugger {
   #output(data, stream) {
     this.printRaw(data, stream);
     if(this.emit || this.#listeners.has('output')) this.report({ type: 'output', stream, data });
+  }
+
+  /* flush the dead child's pipes; inherited stdio has nothing of ours to read */
+  #drain(child) {
+    if(!this.#capturing) return;
+    drainOutput(child.stdout, s => this.#output(s, 'stdout'));
+    drainOutput(child.stderr, s => this.#output(s, 'stderr'));
   }
 
   setProgram(file, args = []) {
@@ -380,12 +390,16 @@ export class Debugger {
         interpreter: this.interpreter,
         env: { ...(this.env ?? process.env), QUICKJS_DEBUG_KEEP_SOURCE: '1' },
         stdin: this.stdin ?? 'inherit',
+        capture: this.captureOutput,
         cwd: this.cwd ?? undefined,
       });
       this.child = child;
+      this.#capturing = this.captureOutput;
 
-      forwardOutput(child.stdout, s => this.#output(s, 'stdout'));
-      forwardOutput(child.stderr, s => this.#output(s, 'stderr'));
+      if(this.#capturing) {
+        forwardOutput(child.stdout, s => this.#output(s, 'stdout'));
+        forwardOutput(child.stderr, s => this.#output(s, 'stderr'));
+      }
     };
 
     try {
@@ -473,8 +487,7 @@ export class Debugger {
     const signal = status?.signalCode ?? null;
     const code = signal != null ? 128 + (typeof signal == 'number' ? signal : (Debugger.signals[signal] ?? 127)) : (status?.exitCode ?? 0);
 
-    drainOutput(this.child.stdout, s => this.#output(s, 'stdout'));
-    drainOutput(this.child.stderr, s => this.#output(s, 'stderr'));
+    this.#drain(this.child);
 
     if(this.child.external) this.print('[Debuggee disconnected]');
     else if(signal != null) this.print(`[Inferior (process ${pid}) killed by signal ${signal}]`);
@@ -780,8 +793,9 @@ export class Debugger {
 
     while(queue.length) {
       const file = queue.shift();
-      if(seen.has(file)) continue;
-      seen.add(file);
+      const key = resolve(file); /* one file, however it is spelled (relative, absolute, a/../b) */
+      if(seen.has(key)) continue;
+      seen.add(key);
       if(!exists(file)) continue;
       files.push(file);
       queue.push(...ScanImports(file));
@@ -1530,8 +1544,7 @@ export class Debugger {
     this.connection?.close();
     child.kill?.();
     child.wait?.();
-    drainOutput(child.stdout, s => this.#output(s, 'stdout'));
-    drainOutput(child.stderr, s => this.#output(s, 'stderr'));
+    this.#drain(child);
     this.print(child.external ? '[Debuggee detached]' : `[Inferior (process ${child.pid}) killed]`);
     this.child = this.connection = this.session = null;
     this.stack = [];

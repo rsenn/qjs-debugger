@@ -17,17 +17,18 @@ import { setTimeout } from 'os';
 import { exit } from 'std';
 import { CONTEXT_VERSION_MAJOR, CONTEXT_VERSION_MINOR, context, createStandardCursor, KEY_ESCAPE, KEY_LEFT_CONTROL, KEY_RIGHT_CONTROL, KEY_F5, KEY_F10, KEY_F11, OPENGL_CORE_PROFILE, OPENGL_FORWARD_COMPAT, OPENGL_PROFILE, poll, RESIZABLE, SAMPLES, Window } from 'glfw';
 import { ANTIALIAS, CreateGL3, DeleteGL3, STENCIL_STROKES } from 'nanovg';
-import { getcwd } from 'path';
+import { dirname, getcwd, resolve } from 'path';
 import { colors, metrics, loadFont,changeFontSize } from './theme.js';
 import { contains, fillRect, panel, scrollbarHit, scrollbarOffset, strokeRect, text } from './widgets.js';
 import { CommandLine } from './command-line.js';
 import { ConsolePane } from './console-pane.js';
+import { ContextMenu } from './context-menu.js';
 import { SearchPane } from './search-pane.js';
 import { SourcePane } from './source-pane.js';
 import { StackPane } from './stack-pane.js';
 import { TreePane } from './tree-pane.js';
 import { VarsPane } from './vars-pane.js';
-import { WatchPane } from './watch-pane.js';
+import { INPUT_H, WatchPane } from './watch-pane.js';
 import * as toolbar from './toolbar.js';
 
 /* glfw literals the module exports no constants for */
@@ -35,6 +36,7 @@ const RELEASE = 0;
 const PRESS = 1;
 const REPEAT = 2;
 const MB_LEFT = 0;
+const MB_RIGHT = 1;
 const MOD_SHIFT = 1;
 const MOD_CONTROL = 2;
 
@@ -82,16 +84,18 @@ class GuiApp {
     this.console = new ConsolePane();
     this.source = new SourcePane();
     this.search = new SearchPane();
+    this.menu = new ContextMenu();
     this.stack = new StackPane();
     this.varsPane = new VarsPane();
     this.watches = new WatchPane();
     this.tree = new TreePane(getcwd());
     this.tree.setImports(dbg.sourceFiles());
-    this.cmdline = new CommandLine();
+    this.cmdline = new CommandLine({ boxed: true });
     this.focusedInput = this.cmdline;
 
     this.watchInput = new CommandLine({
       prompt: '+ ',
+      boxed: true,
       onSubmit: (app, line) => app.addWatch(line),
       /* complete as identifiers, like 'print <expr>' */
       complete: (app, text, cursor) => app.dbg.getCompletions('print ' + text, cursor + 6),
@@ -227,6 +231,7 @@ class GuiApp {
 
     line = line.trim();
     this.console.push(`(qjs-dbg) ${line || ''}`);
+    this.console.scrollToBottom();
 
     if(!line) {
       if(!dbg.lastRepeat) return;
@@ -258,7 +263,7 @@ class GuiApp {
     const { dbg, mouse } = this;
     const rect = this.content.source;
 
-    const usable = rect && !this.search.open && dbg.session && !dbg.busy && dbg.stack.length && contains(rect, mouse.x, mouse.y);
+    const usable = rect && !this.menu.open && !this.search.open && dbg.session && !dbg.busy && dbg.stack.length && contains(rect, mouse.x, mouse.y);
     const word = usable ? this.source.wordAt(rect, mouse.x, mouse.y) : null;
     const key = word ? `${word.expr}@${word.line}` : null;
 
@@ -286,7 +291,7 @@ class GuiApp {
   scrollTarget(x, y) {
     const { content } = this;
     const targets = [
-      [this.tree, content.tree],
+      [this.tree, content.tree && this.tree.listRect],
       this.search.open ? [this.search, this.search.listRect] : [this.source, content.source],
       [this.varsPane, content.vars],
       [this.watches, content.watches && this.watches.listRect(content.watches)],
@@ -418,6 +423,7 @@ class GuiApp {
       },
 
       handleMouseButton(button, action) {
+        if(button == MB_RIGHT && action == PRESS) return app.openMenu();
         if(button != MB_LEFT) return;
 
         if(action != PRESS) {
@@ -428,6 +434,8 @@ class GuiApp {
 
         const { x, y } = app.mouse;
         const { content } = app;
+
+        if(app.menu.open) return app.menu.click(x, y);
 
         /* scrollbar press: jump there and start dragging the thumb */
         const scroll = app.scrollTarget(x, y);
@@ -456,7 +464,8 @@ class GuiApp {
           else app.setTreeMode(hit);
         } else if(content.tree && contains(content.tree, x, y)) {
           const row = app.tree.rowAt(content.tree, x, y);
-          if(row?.dir) app.tree.toggle(row);
+          if(app.tree.filter && y < app.tree.listRect.y) app.tree.editFilter(app);
+          else if(row?.dir) app.tree.toggle(row);
           else if(row) app.source.show(app.dbg.engineName(row.path), 1);
         } else if(app.search.open && contains(app.panes.source, x, y)) {
           const i = app.search.rowAt(x, y);
@@ -483,6 +492,7 @@ class GuiApp {
       },
 
       handleScroll(dx, dy) {
+        app.menu.close();
         const { x, y } = app.mouse;
         
         /* Check if Ctrl is held down during the scroll event */
@@ -511,7 +521,9 @@ class GuiApp {
 
         if(action != PRESS && action != REPEAT) return;
 
-        if(key == 70 /* F */ && mods & MOD_CONTROL) app.search.show(app);
+        if(key == KEY_ESCAPE && app.menu.open) app.menu.close();
+        else if(key == KEY_ESCAPE && app.focusedInput == app.tree.filterInput) app.tree.cancelFilter(app);
+        else if(key == 70 /* F */ && mods & MOD_CONTROL) app.search.show(app);
         else if(app.search.open && app.focusedInput == app.search.input && app.search.handleKey(app, key)) return;
         else if(key == KEY_ESCAPE) app.running = false;
         else if(key == KEY_F5) app.command('continue');
@@ -576,6 +588,36 @@ class GuiApp {
       watches: { x: treeW + srcW, y: midY + stackH + varsH, w: rest - srcW, h: midH - stackH - varsH },
       console: { x: 0, y: midY + midH, w, h: consoleH },
     };
+  }
+
+  /** right click: the file tree has a context menu */
+  openMenu() {
+    const { x, y } = this.mouse;
+    const rect = this.content.tree;
+
+    this.menu.close();
+    if(!rect || !contains(rect, x, y)) return;
+
+    const { tree } = this;
+    const row = tree.rowAt(rect, x, y);
+    /* the branch under the pointer, else the one of the file in the source pane */
+    const file = row?.path ?? (this.source.file ? resolve(this.source.file) : null);
+    const branch = row?.dir ? row.path : file ? dirname(file) : tree.root;
+    const dirs = !tree.filter; /* a filtered tree is fully open */
+
+    this.menu.show(
+      x,
+      y,
+      [
+        { label: 'Expand current branch', enabled: dirs, action: () => (tree.reveal(branch), tree.expandBranch(tree.mode == 'imports' || branch.startsWith(tree.root) ? branch : tree.root)) },
+        { label: 'Expand all', enabled: dirs, action: () => tree.expandAll() },
+        { label: 'Collapse all', enabled: dirs, action: () => tree.collapseAll() },
+        { label: 'Set filter pattern...', action: () => tree.editFilter(this) },
+        { label: tree.showIgnored ? 'Hide ignored files' : 'Show ignored files', enabled: tree.mode == 'all', action: () => tree.toggleIgnored() },
+      ],
+      this.width,
+      this.height,
+    );
   }
 
   /** Switch the tree between 'all' files and the files reachable by 'imports'. */
@@ -674,13 +716,14 @@ class GuiApp {
     this.watches.draw(this, (this.content.watches = panel(vg, panes.watches, 'Watches')));
     /* console: scrollback above, the command input line on the bottom row */
     const consoleContent = panel(vg, panes.console, 'Console');
-    const inputH = metrics.rowH + 4;
+    const inputH = INPUT_H();
     this.content.console = { ...consoleContent, h: consoleContent.h - inputH };
     this.console.draw(vg, this.content.console);
     this.content.consoleInput = { x: consoleContent.x, y: consoleContent.y + consoleContent.h - inputH, w: consoleContent.w, h: inputH };
     this.cmdline.draw(vg, this.content.consoleInput, this.focusedInput == this.cmdline);
 
     this.#drawTooltip();
+    this.menu.draw(vg, this.mouse);
 
     vg.EndFrame();
   }

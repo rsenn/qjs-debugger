@@ -156,6 +156,11 @@ qjsm-debugger -e -c --plain -x cmds.txt
 `-a HOST:PORT` picks another address. `-e` is implied when no script is given.
 The program's own output goes to its terminal, not to the debugger.
 
+This is also the default for a program the debugger spawns: its stdout/stderr are
+inherited. `--capture-output` pipes them through the debugger instead (GUI console
+pane, browser client, `output` records). `--json` and dap mode always capture, and
+so does the library with `quiet: true` (`captureOutput` overrides).
+
 ## Tests
 
 `test/run.sh [interpreter]` runs the batch cases in `test/cases`, the library test,

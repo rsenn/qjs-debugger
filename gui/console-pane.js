@@ -35,6 +35,11 @@ export class ConsolePane {
     if(this.#lines.length > MAX_LINES) this.#lines.splice(0, this.#lines.length - MAX_LINES);
   }
 
+  /** follow the newest output again (a command was entered) */
+  scrollToBottom() {
+    this.#scroll = 0;
+  }
+
   scrollBy(n) {
     const max = Math.max(0, this.#lines.length - 1);
     this.#scroll = Math.max(0, Math.min(max, this.#scroll + n));

@@ -9,7 +9,7 @@
 import { colors, FONT_SIZE, metrics, syntax } from './theme.js';
 import { scrollbar, text } from './widgets.js';
 
-export const INPUT_H = () => metrics.rowH + 4;
+export const INPUT_H = () => metrics.rowH + 10; /* boxed edit line, also the console's */
 
 export class WatchPane {
   #scroll = 0;

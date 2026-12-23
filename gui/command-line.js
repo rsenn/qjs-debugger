@@ -7,7 +7,7 @@
  */
 
 import { colors, FONT_SIZE, metrics, syntax } from './theme.js';
-import { fillRect, text } from './widgets.js';
+import { fillRect, strokeRect, text } from './widgets.js';
 
 export class CommandLine {
   text = '';
@@ -17,7 +17,8 @@ export class CommandLine {
   #saved = '';
 
   /** Reusable input: the console prompt by default, custom submit/complete for other panes. */
-  constructor({ prompt = '(qjs-dbg) ', onSubmit, complete } = {}) {
+  constructor({ prompt = '(qjs-dbg) ', onSubmit, complete, boxed = false } = {}) {
+    this.boxed = boxed; /* draw as an inset light edit box */
     this.prompt = prompt;
     this.onSubmit = onSubmit ?? ((app, line) => app.submitCommand(line));
     this.complete = complete ?? ((app, text, cursor) => app.dbg.getCompletions(text, cursor));
@@ -116,20 +117,34 @@ export class CommandLine {
 
   draw(vg, rect, focused = true) {
     const { pad, charW } = metrics;
+    const c = this.boxed
+      ? { bg: colors.editBg, text: colors.editText, prompt: colors.editPrompt, dim: colors.editDim, cursor: colors.editText, under: colors.editBg }
+      : { bg: colors.titleBg, text: colors.text, prompt: colors.accent, dim: colors.dim, cursor: colors.border, under: colors.bg };
 
-    fillRect(vg, rect.x, rect.y, rect.w, rect.h, colors.titleBg);
+    if(this.boxed) {
+      /* a light field sunk into the pane: dark top and left edge */
+      const x = rect.x + 3,
+        by = rect.y + 2,
+        w = rect.w - 6,
+        h = rect.h - 4;
+      fillRect(vg, rect.x, rect.y, rect.w, rect.h, colors.panel);
+      fillRect(vg, x, by, w, h, c.bg);
+      strokeRect(vg, x, by, w, h, focused ? colors.accent : colors.border);
+      fillRect(vg, x + 1, by + 1, w - 2, 1, colors.editShadow);
+      fillRect(vg, x + 1, by + 1, 1, h - 2, colors.editShadow);
+    } else fillRect(vg, rect.x, rect.y, rect.w, rect.h, c.bg);
 
     const y = rect.y + Math.floor((rect.h - FONT_SIZE) / 2) + 1;
-    text(vg, rect.x + pad, y, this.prompt, focused ? colors.accent : colors.dim);
+    text(vg, rect.x + pad, y, this.prompt, focused ? c.prompt : c.dim);
 
     const tx = rect.x + pad + Math.round(this.prompt.length * charW);
-    text(vg, tx, y, this.text, colors.text);
+    text(vg, tx, y, this.text, c.text);
 
     if(!focused) return;
 
     /* block cursor */
-    fillRect(vg, tx + Math.round(this.cursor * charW), y, Math.ceil(charW), FONT_SIZE, colors.border);
-    if(this.cursor < this.text.length) text(vg, tx + Math.round(this.cursor * charW), y, this.text[this.cursor], colors.bg);
+    fillRect(vg, tx + Math.round(this.cursor * charW), y, Math.ceil(charW), FONT_SIZE, c.cursor);
+    if(this.cursor < this.text.length) text(vg, tx + Math.round(this.cursor * charW), y, this.text[this.cursor], c.under);
   }
 }
 

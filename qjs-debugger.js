@@ -103,6 +103,7 @@ async function StartBatch(dbg, { source = '-', json = false, strict = false, tim
 
   if(json) {
     dbg.print = () => {};
+    dbg.captureOutput = true; /* inherited output would corrupt the record stream */
     dbg.printRaw = () => {};
     dbg.emit = record => write(JSON.stringify(record) + '\n');
     dbg.collectState = true;
@@ -411,9 +412,13 @@ async function StartServer(dbg, { port = 8998 } = {}) {
       protocols: [...protocols, { name: 'engine', ...LWSEngineConnector({ onConnect: attach }) }],
     });
 
-    const child = SubprocessStream(['/usr/bin/env', `QUICKJS_DEBUG_ADDRESS=127.0.0.1:${port}`, dbg.interpreter, dbg.program, ...dbg.programArgs]);
-    pumpOutput(child.stdout, 1, browserConnector);
-    pumpOutput(child.stderr, 2, browserConnector);
+    const argv = ['/usr/bin/env', `QUICKJS_DEBUG_ADDRESS=127.0.0.1:${port}`, dbg.interpreter, dbg.program, ...dbg.programArgs];
+
+    if(dbg.captureOutput) {
+      const child = SubprocessStream(argv);
+      pumpOutput(child.stdout, 1, browserConnector);
+      pumpOutput(child.stderr, 2, browserConnector);
+    } else spawnProcess(argv[0], argv.slice(1), { cwd: dbg.cwd ?? undefined, stdio: 'inherit' });
   } else {
     spawnProcess(dbg.interpreter, [dbg.program, ...dbg.programArgs], {
       env: { ...process.env, QUICKJS_DEBUG_LISTEN_ADDRESS: dbg.address },
@@ -553,6 +558,7 @@ function StartDAP(dbg) {
   };
   status(`DAP adapter started (pid ${getpid()})`);
   dbg.print = (...args) => output(args.join(' ') + '\n');
+  dbg.captureOutput = true; /* stdout carries the DAP stream: output can only travel as events */
   dbg.printRaw = (s, stream) => output(s, stream == 'stderr' ? 'stderr' : 'stdout');
   adapter.fileExists = path => {
     try {
@@ -706,6 +712,10 @@ function Usage(name) {
                         unless --batch is given (also: --no-color)
       --json            one JSON record per line (doc/json-protocol.md);
                         implies --plain
+      --capture-output  pipe the debuggee's stdout/stderr through the debugger
+                        (console pane in gui, browser in server mode); by
+                        default it writes to this terminal. Always on with
+                        --json and dap mode
       --strict          batch: stop at the first failed command
       --timeout SECS    batch: kill the debuggee after SECS, exit status 124
   -i, --interpreter I   debuggee interpreter (default: qjs, qjsm-debugger: qjsm)
@@ -743,6 +753,7 @@ function main(...args) {
     pid = null,
     signal = 'USR1',
     force = false,
+    capture = false,
     program = null,
     programArgs = [];
 
@@ -758,6 +769,7 @@ function main(...args) {
     else if((m = arg.match(/^--pid(?:=(.*))?$/))) pid = m[1] ?? args[++i] ?? '';
     else if((m = arg.match(/^--signal(?:=(.*))?$/))) signal = m[1] ?? args[++i];
     else if(arg == '--force') force = true;
+    else if(arg == '--capture-output') capture = true;
     else if((m = arg.match(/^(?:-m|--mode)(?:=(.*))?$/))) mode = m[1] ?? args[++i];
     else if((m = arg.match(/^(?:-a|--address)(?:=(.*))?$/))) address = m[1] ?? args[++i];
     else if((m = arg.match(/^(?:-p|--port)(?:=(.*))?$/))) port = +(m[1] ?? args[++i]);
@@ -821,6 +833,7 @@ function main(...args) {
   });
 
   const dbg = new Debugger({ interpreter, address, listen, transport });
+  dbg.captureOutput = capture;
   if(program !== null) dbg.setProgram(program, programArgs);
   dbg.external = external || (program === null && (mode == 'repl' || mode == 'gui'));
   dbg.attached = !!attaching;

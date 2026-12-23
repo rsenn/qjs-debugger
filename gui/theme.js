@@ -5,17 +5,21 @@
  * FONT_SIZE 13, integer pixel positions, no fractional scaling.
  */
 
-import { gethome } from 'path';
-import { RGB } from 'nanovg';
+import { gethome } from "path";
+import { RGB } from "nanovg";
 
-export let FONT = 'fixed';
-export let FONT_SIZE = 14;
+export let FONT = 'Ubuntu Mono' /*'DejaVuSansM Nerd Font' "fixed"*/;
+export let FONT_SIZE = 18;
 
 const FONT_PATHS = [
-  gethome() + '/.fonts/MiscFixedSC613.ttf',
-  gethome() + '/.fonts/miscfs__.ttf' /* same font under its distro file name */,
-  '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
-  '/usr/share/fonts/TTF/DejaVuSansMono.ttf',
+  "/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf",
+  /*gethome() + "/.fonts/MiscFixedSC613.ttf",
+  gethome() + "/.fonts/miscfs__.ttf" 
+  "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+  "/usr/share/fonts/truetype/freefont/FreeMono.ttf",
+  "/home/roman/.fonts/DejaVuSansMNerdFont-Regular.ttf",
+  "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+  "/usr/share/fonts/TTF/DejaVuSansMono.ttf",*/
 ];
 
 /** Register the UI font on the nanovg context; returns the path or null. */
@@ -30,7 +34,7 @@ export function loadFont(vg) {
       try {
         vg.FontFace(FONT);
         vg.FontSize(FONT_SIZE);
-        const w = vg.TextBounds(0, 0, 'MMMMMMMMMM', null, {});
+        const w = vg.TextBounds(0, 0, "MMMMMMMMMM", null, {});
         if(w > 0) metrics.charW = w / 10;
       } catch(e) {}
       return path;
@@ -47,13 +51,13 @@ export function changeFontSize(vg, delta) {
   FONT_SIZE = Math.max(8, Math.min(32, FONT_SIZE + delta));
   metrics.rowH = FONT_SIZE + 4;
 
-  if (vg) {
+  if(vg) {
     try {
       vg.FontFace(FONT);
       vg.FontSize(FONT_SIZE);
-      const w = vg.TextBounds(0, 0, 'MMMMMMMMMM', null, {});
-      if (w > 0) metrics.charW = w / 10;
-    } catch (e) {}
+      const w = vg.TextBounds(0, 0, "MMMMMMMMMM", null, {});
+      if(w > 0) metrics.charW = w / 10;
+    } catch(e) {}
   }
 }
 export const colors = {
@@ -71,6 +75,11 @@ export const colors = {
   breakpoint: RGB(220, 80, 80),
   trace: RGB(80, 170, 230),
   currentLine: RGB(50, 60, 40),
+  editBg: RGB(232, 232, 228) /* boxed edit lines: console command, watch */,
+  editText: RGB(20, 20, 24),
+  editPrompt: RGB(30, 90, 190),
+  editDim: RGB(120, 120, 124),
+  editShadow: RGB(110, 110, 118),
 };
 
 /* source syntax colors, keyed by the style names REPL.colorizeJs emits

@@ -36,6 +36,17 @@ for dbgfile in *.dbg; do
   else check "$name" ok; rm -f "$name.actual" "$name.diff"; fi
 done
 
+# debuggee output is not captured by default: its stderr stays on stderr; --capture-output
+# routes it through the debugger's own stdout
+cd "$here/cases" || exit 2
+printf 'run\n' > "$here/out.dbg"
+printf "console.error('from the debuggee');\n" > "$here/out.js"
+dbg --plain -x "$here/out.dbg" "$here/out.js" > "$here/out.1" 2> "$here/out.2"
+grep -q '^from the debuggee' "$here/out.2" && ! grep -q '^from the debuggee' "$here/out.1" && check output-inherited ok || check output-inherited bad "(see test/out.1, out.2)"
+dbg --plain --capture-output -x "$here/out.dbg" "$here/out.js" > "$here/out.1" 2> "$here/out.2"
+grep -q '^from the debuggee' "$here/out.1" && check output-captured ok || check output-captured bad "(see test/out.1, out.2)"
+rm -f "$here/out.dbg" "$here/out.js" "$here/out.1" "$here/out.2"
+
 # library API
 if timeout 60 qjsm "$here/lib.test.js" "$interp"; then check library ok; else check library bad; fi
 

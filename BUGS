@@ -12,3 +12,4 @@
   function at rejection (qjs-modules/lib/process.js)" instead of the rejection; found while debugging the
   library API, avoided there by keeping send errors handled (engine-connection.js attachSession).
 - info-locals-exception: `info locals` lists an `<exception>` pseudo variable ("[unsupported type]" when none is pending).
+- the default engine address 127.0.0.1:9901 is shared: with a second debugger session open (SO_REUSEPORT) a debuggee can connect to, or be taken by, the other one; run/break then hang. Pick a free port when -a is not given (dap mode already does).

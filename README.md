@@ -29,6 +29,10 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   pane sharing the `display` model, a console with a full gdb command
   line (completion + history), hover value tooltips, a source tree
   (all files or import-reachable only), clickable scrollbars, and F5/F10/F11/Shift-F11/Ctrl-R keys.
+  Right-click in the file tree: expand the branch or everything, collapse all, set a
+  filter pattern (substring, or a glob with `*`/`?`; empty shows all). The tree hides
+  what `.gitignore` in the working directory lists, or without one paths matching
+  `/(\.git\b|\bbuild\/)/`; the menu's "Show ignored files" brings them back.
   Ctrl-F searches the text of the program and all its imported sources (Enter searches, Up/Down select, Enter or a click opens the match, Esc closes).
 - **Transport-agnostic** — `AsyncSocket` from qjs-modules' `sockets`
   (default) or lws raw TCP streams from qjs-lws (`-t lws`); in both
@@ -149,6 +153,10 @@ the command line, Ctrl/Cmd-click toggles a tracepoint (hollow blue square; it
 prints and keeps running), Ctrl/Cmd+Shift-click prefills `trace FILE:LINE -- `
 so you can add a message with `{expr}` values.
 
+The debuggee writes its stdout/stderr straight to the terminal the debugger was
+started from. `--capture-output` routes them through the debugger instead (GUI
+console pane, browser client in server mode); `--json` and dap mode always do.
+
 ## VS Code extension
 
 This directory is also a self-contained VS Code extension: it registers
@@ -198,6 +206,15 @@ configuration, replaying the breakpoints (launch mode only, attach answers an
 error). Run-to-cursor and `goto` are not implemented; a one-shot breakpoint plus
 `continue` would do for the former. These need the quickjs patch 014 (011-014 in
 all); with an older engine `threads` falls back to a single entry.
+
+Low level: `disassemble` (frames carry an `instructionPointerReference`),
+`setInstructionBreakpoints` (set on an address from a disassembly),
+`readMemory` / `writeMemory` (for ArrayBuffers, typed arrays and DataViews that
+`variables` gave a `memoryReference`) and data breakpoints
+(`dataBreakpointInfo` / `setDataBreakpoints`: write watches on own properties of
+objects and globals, reported just after the writing opcode). Stepping by
+instruction and watching frame locals are not available. These need the
+group 4 engine commit (quickjs 5df93e2).
 
 See `configurationAttributes` in `package.json` for the full set of
 launch/attach fields (`interpreter`, `cwd`, `transport`, `stopOnEntry`, …).
