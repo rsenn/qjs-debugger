@@ -22,6 +22,7 @@ import { colors, metrics, loadFont,changeFontSize } from './theme.js';
 import { contains, fillRect, panel, scrollbarHit, scrollbarOffset, strokeRect, text } from './widgets.js';
 import { CommandLine } from './command-line.js';
 import { ConsolePane } from './console-pane.js';
+import { SearchPane } from './search-pane.js';
 import { SourcePane } from './source-pane.js';
 import { StackPane } from './stack-pane.js';
 import { TreePane } from './tree-pane.js';
@@ -80,6 +81,7 @@ class GuiApp {
     this.dbg = dbg;
     this.console = new ConsolePane();
     this.source = new SourcePane();
+    this.search = new SearchPane();
     this.stack = new StackPane();
     this.varsPane = new VarsPane();
     this.watches = new WatchPane();
@@ -256,7 +258,7 @@ class GuiApp {
     const { dbg, mouse } = this;
     const rect = this.content.source;
 
-    const usable = rect && dbg.session && !dbg.busy && dbg.stack.length && contains(rect, mouse.x, mouse.y);
+    const usable = rect && !this.search.open && dbg.session && !dbg.busy && dbg.stack.length && contains(rect, mouse.x, mouse.y);
     const word = usable ? this.source.wordAt(rect, mouse.x, mouse.y) : null;
     const key = word ? `${word.expr}@${word.line}` : null;
 
@@ -285,7 +287,7 @@ class GuiApp {
     const { content } = this;
     const targets = [
       [this.tree, content.tree],
-      [this.source, content.source],
+      this.search.open ? [this.search, this.search.listRect] : [this.source, content.source],
       [this.varsPane, content.vars],
       [this.watches, content.watches && this.watches.listRect(content.watches)],
       [this.console, content.console],
@@ -456,6 +458,9 @@ class GuiApp {
           const row = app.tree.rowAt(content.tree, x, y);
           if(row?.dir) app.tree.toggle(row);
           else if(row) app.source.show(app.dbg.engineName(row.path), 1);
+        } else if(app.search.open && contains(app.panes.source, x, y)) {
+          const i = app.search.rowAt(x, y);
+          if(i >= 0) app.search.jump(app, i);
         } else if(content.source && contains(content.source, x, y)) {
           const line = app.source.gutterHit(content.source, x, y);
           if(line != null && app.source.file) app.dbg.toggleBreakpoint(app.source.file, line, { trace: app.shiftHeld() });
@@ -493,7 +498,7 @@ class GuiApp {
         const lines = -Math.sign(dy) * SCROLL_LINES;
 
         if(contains(app.panes.tree, x, y)) app.tree.scrollBy(lines);
-        else if(contains(app.panes.source, x, y)) app.source.scrollBy(lines);
+        else if(contains(app.panes.source, x, y)) (app.search.open ? app.search : app.source).scrollBy(lines);
         else if(contains(app.panes.vars, x, y)) app.varsPane.scrollBy(lines);
         else if(contains(app.panes.watches, x, y)) app.watches.scrollBy(lines);
         else if(contains(app.panes.console, x, y)) app.console.scrollBy(-lines);
@@ -506,7 +511,9 @@ class GuiApp {
 
         if(action != PRESS && action != REPEAT) return;
 
-        if(key == KEY_ESCAPE) app.running = false;
+        if(key == 70 /* F */ && mods & MOD_CONTROL) app.search.show(app);
+        else if(app.search.open && app.focusedInput == app.search.input && app.search.handleKey(app, key)) return;
+        else if(key == KEY_ESCAPE) app.running = false;
         else if(key == KEY_F5) app.command('continue');
         else if(key == KEY_F10) app.command('next');
         else if(key == KEY_F11) app.command(mods & MOD_SHIFT ? 'finish' : 'step');
@@ -663,6 +670,7 @@ class GuiApp {
     this.source.draw(this, (this.content.source = panel(vg, panes.source, this.source.file ?? 'Source')));
     this.stack.draw(this, (this.content.stack = panel(vg, panes.stack, 'Stack')));
     this.varsPane.draw(this, (this.content.vars = panel(vg, panes.vars, 'Variables')));
+    if(this.search.open) this.search.draw(this, panes.source);
     this.watches.draw(this, (this.content.watches = panel(vg, panes.watches, 'Watches')));
     /* console: scrollback above, the command input line on the bottom row */
     const consoleContent = panel(vg, panes.console, 'Console');

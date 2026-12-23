@@ -29,6 +29,7 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   pane sharing the `display` model, a console with a full gdb command
   line (completion + history), hover value tooltips, a source tree
   (all files or import-reachable only), clickable scrollbars, and F5/F10/F11/Shift-F11/Ctrl-R keys.
+  Ctrl-F searches the text of the program and all its imported sources (Enter searches, Up/Down select, Enter or a click opens the match, Esc closes).
 - **Transport-agnostic** — `AsyncSocket` from qjs-modules' `sockets`
   (default) or lws raw TCP streams from qjs-lws (`-t lws`); in both
   directions: the debugger listens and the engine connects out
@@ -186,6 +187,17 @@ fetches their text from the engine, which keeps it when started with
 adapter spawns; an engine attached by pid may answer with an error). In launch
 mode the debuggee's stdout and stderr arrive as `output` events with category
 `stdout` / `stderr`; log points use `console`. Needs patch 013 as well.
+
+Execution control: `threads` lists every context of the runtime (`thread`
+events follow context creation and exit; only the stopped context has frames,
+the others answer an empty stack), `stepInTargets` lists the calls on the
+current line and `stepIn` with a `targetId` enters that one, `breakpointLocations`
+returns the lines with code (the requested line itself when the engine does not
+know the file yet), and `restart` kills the debuggee and relaunches the launch
+configuration, replaying the breakpoints (launch mode only, attach answers an
+error). Run-to-cursor and `goto` are not implemented; a one-shot breakpoint plus
+`continue` would do for the former. These need the quickjs patch 014 (011-014 in
+all); with an older engine `threads` falls back to a single entry.
 
 See `configurationAttributes` in `package.json` for the full set of
 launch/attach fields (`interpreter`, `cwd`, `transport`, `stopOnEntry`, …).

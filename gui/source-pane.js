@@ -21,8 +21,11 @@ export class SourcePane {
   #runs = null; /* per line: [{ style, text }] from colorizeJs */
   #top = 1; /* first visible line, 1-based */
 
-  /** Load (if needed) and center on `line`. */
-  show(file, line) {
+  #mark = 0; /* line picked by a search, highlighted until the next show() */
+
+  /** Load (if needed) and center on `line`; `mark` highlights a line (search results). */
+  show(file, line, { mark = 0 } = {}) {
+    this.#mark = mark;
     if(file != this.file) {
       this.file = file;
       this.#top = 1;
@@ -145,7 +148,7 @@ export class SourcePane {
 
     let y = rect.y + pad;
     for(let n = this.#top; n < this.#top + this.#rows && n <= this.#lines.length; n++, y += rowH) {
-      if(n == stopLine) fillRect(vg, rect.x, y - 1, rect.w, rowH, colors.currentLine);
+      if(n == stopLine || n == this.#mark) fillRect(vg, rect.x, y - 1, rect.w, rowH, colors.currentLine);
 
       if(bpLines.has(n)) {
         const dotY = y + Math.floor((FONT_SIZE - 7) / 2);

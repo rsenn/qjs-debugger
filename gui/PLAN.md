@@ -104,7 +104,7 @@ Panes must never await. On every stop the controller builds a
       toolbar.js       Run/Restart · Pause/Continue · Next · Step · Finish ·
                        Kill buttons + status text (file:line / running /
                        exited); keyboard: F5 continue, F10 next, F11 step,
-                       Shift-F11 finish, Ctrl-R run
+                       Shift-F11 finish, Ctrl-R run, Ctrl-F search in imported sources (gui/search-pane.js)
 
 qjs-debugger.js's `gui` mode stub becomes:
 
