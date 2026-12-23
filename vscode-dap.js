@@ -35,6 +35,14 @@ export class DAPAdapter {
   #resuming = 0; /* resume requests (continue/next/...) whose response has not been sent yet */
   #deferred = []; /* execution-state events held back until then */
   #holding = false;
+  #threadIds = new Map(); /* engine context id -> small DAP thread id */
+  #engineIds = new Map(); /* ...and back */
+  #restarting = false; /* the old session is being torn down on purpose */
+  #stoppedThread; /* engine id of the context of the last stop */
+  /* what the client set, replayed into the new engine on restart */
+  #lineBreakpoints = new Map(); /* path -> [breakpoint] */
+  #functionBreakpoints = [];
+  #exceptions = [false, false]; /* [stopOnException, uncaughtOnly] */
   #refByPath = new Map(); /* path -> sourceReference, for sources that are not files on disk */
   #pathByRef = new Map(); /* the response went out, the held events follow after `holdDelay` */
 
@@ -50,6 +58,10 @@ export class DAPAdapter {
   onConfigurationDone = async () => {};
   onDisconnect = async () => {};
   onTerminate = async () => {};
+  /** relaunch the debuggee and attachSession() the new session; throw when the mode cannot restart */
+  onRestart = async () => {
+    throw new Error('restart is only supported for launched programs');
+  };
 
   /**
    * @param send      (dapMsg) => void — deliver one DAP message to the client
@@ -69,6 +81,7 @@ export class DAPAdapter {
   /** Wire (or rewire) the DebugSession once the engine connection is up. */
   attachSession(session) {
     this.#session = session;
+    this.#stoppedThread = undefined;
 
     /* both the engine's own 'terminated' message and the connection
        closing (session 'aborted') signal the same thing to DAP — send it
@@ -80,13 +93,18 @@ export class DAPAdapter {
       this.#stateEvent('terminated', {});
     };
 
-    session.on('stopped', async ev => {
+    /* events of a replaced session (restart) must not reach the client */
+    const current = fn => (...a) => (this.#session === session && !this.#restarting ? fn(...a) : undefined);
+
+    session.on('thread', current(ev => this.event('thread', { reason: ev.reason == 'new' ? 'started' : 'exited', threadId: this.#thread(ev.thread) })));
+    session.on('stopped', current(async ev => {
+      if(ev.thread !== undefined) this.#stoppedThread = ev.thread;
       if(ev.reason == 'entry') return;
       if(ev.reason == 'breakpoint' && (await this.#logpointStop())) return;
-      this.#stateEvent('stopped', { reason: ev.reason, threadId: this.#threadId, description: ev.description, text: ev.text });
-    });
-    session.on('terminated', sendTerminated);
-    session.on('aborted', sendTerminated);
+      this.#stateEvent('stopped', { reason: ev.reason, threadId: this.#thread(ev.thread), description: ev.description, text: ev.text });
+    }));
+    session.on('terminated', current(sendTerminated));
+    session.on('aborted', current(sendTerminated));
     return this;
   }
 
@@ -122,6 +140,25 @@ export class DAPAdapter {
     } catch(e) {
       return false;
     }
+  }
+
+  /** small DAP thread id of an engine context id (undefined: the default thread) */
+  #thread(engineId) {
+    if(engineId === undefined) return this.#threadId;
+    let id = this.#threadIds.get(engineId);
+    if(!id) {
+      id = this.#threadIds.size + 1;
+      this.#threadIds.set(engineId, id);
+      this.#engineIds.set(id, engineId);
+    }
+    return id;
+  }
+
+  /** whether a request for `threadId` may use the stopped context: only that one has frames */
+  #isStoppedThread(threadId) {
+    if(threadId === undefined || this.#stoppedThread === undefined) return true;
+    const engineId = this.#engineIds.get(threadId);
+    return engineId === this.#stoppedThread; /* an id the engine never reported has no frames either */
   }
 
   /** DAP Source for an engine path: the path itself, or a sourceReference when the file is not on disk */
@@ -215,6 +252,9 @@ export class DAPAdapter {
             supportsFunctionBreakpoints: true,
             supportsExceptionInfoRequest: true,
             supportsExceptionOptionsRequest: true,
+            supportsStepInTargetsRequest: true,
+            supportsRestartRequest: true,
+            supportsBreakpointLocationsRequest: true,
             supportsSetVariable: true,
             supportsSetExpression: true,
             supportsLoadedSourcesRequest: true,
@@ -256,8 +296,20 @@ export class DAPAdapter {
           break;
 
         case 'threads':
-          this.response(request, { threads: [{ id: this.#threadId, name: 'main' }] });
+        {
+          /* every context of the runtime; an older engine has no 'threads' request: one entry */
+          let list;
+          try {
+            list = (await this.#requireSession().request('threads')).body;
+          } catch(e) {}
+          if(!Array.isArray(list) || !list.length) {
+            this.response(request, { threads: [{ id: this.#threadId, name: 'main' }] });
+            break;
+          }
+          for(const t of list) if(t.stopped) this.#stoppedThread = t.id;
+          this.response(request, { threads: list.map(t => ({ id: this.#thread(t.id), name: t.name || `context ${this.#thread(t.id)}` })) });
           break;
+        }
 
         case 'setBreakpoints': {
           const path = args.source?.path;
@@ -271,6 +323,8 @@ export class DAPAdapter {
             const logs = new Map((args.breakpoints ?? []).filter(b => b.logMessage != null).map(b => [b.line, b.logMessage]));
             if(logs.size) this.#logpoints.set(path, logs);
             else this.#logpoints.delete(path);
+            if(breakpoints.length) this.#lineBreakpoints.set(path, breakpoints);
+            else this.#lineBreakpoints.delete(path);
             await this.#requireSession().breakpoints(path, breakpoints);
           }
           this.response(request, { breakpoints: breakpoints.map(b => ({ line: b.line, column: b.column, verified: true })) });
@@ -284,6 +338,7 @@ export class DAPAdapter {
             ...(b.condition ? { condition: b.condition } : {}),
             ...(b.hitCondition ? { hitCondition: b.hitCondition } : {}),
           }));
+          this.#functionBreakpoints = breakpoints;
           this.#requireSession().functionBreakpoints(breakpoints);
           this.response(request, { breakpoints: breakpoints.map(() => ({ verified: true })) });
           break;
@@ -295,6 +350,7 @@ export class DAPAdapter {
           for(const o of args.exceptionOptions ?? []) modes.push(o.breakMode);
           const all = modes.includes('always');
           const uncaught = !all && (modes.includes('unhandled') || modes.includes('userUnhandled'));
+          this.#exceptions = [all || uncaught, uncaught];
           await this.#requireSession().stopOnException(all || uncaught, uncaught);
           this.response(request, {});
           break;
@@ -336,6 +392,40 @@ export class DAPAdapter {
           break;
         }
 
+        case 'stepInTargets': {
+          const list = (await this.#requireSession().request('stepInTargets', { frameId: args.frameId })).body ?? [];
+          this.response(request, { targets: list.map(({ id, label }) => ({ id, label })) });
+          break;
+        }
+
+        /* a window onto the lines that have code; empty means unknown, so offer the line itself */
+        case 'breakpointLocations': {
+          const path = args.source?.path;
+          let list = [];
+          try {
+            if(path) list = (await this.#requireSession().breakpointLocations(path, args.line, args.endLine)) ?? [];
+          } catch(e) {}
+          if(!list.length) list = [{ line: args.line }];
+          this.response(request, { breakpoints: list.map(({ line }) => ({ line })) });
+          break;
+        }
+
+        case 'restart': {
+          this.#restarting = true;
+          try {
+            await this.onRestart(args.arguments ?? {});
+          } finally {
+            this.#restarting = false;
+          }
+          const session = this.#requireSession();
+          for(const [path, breakpoints] of this.#lineBreakpoints) await session.breakpoints(path, breakpoints);
+          if(this.#functionBreakpoints.length) session.functionBreakpoints(this.#functionBreakpoints);
+          if(this.#exceptions[0]) await session.stopOnException(this.#exceptions[0], this.#exceptions[1]);
+          this.response(request, {});
+          await this.onConfigurationDone({});
+          break;
+        }
+
         case 'exceptionInfo': {
           const info = await this.#requireSession().exceptionInfo();
           this.response(request, { exceptionId: info.exceptionId, description: info.description, breakMode: info.breakMode, details: info.details });
@@ -343,6 +433,10 @@ export class DAPAdapter {
         }
 
         case 'stackTrace': {
+          if(!this.#isStoppedThread(args.threadId)) {
+            this.response(request, { stackFrames: [], totalFrames: 0 });
+            break;
+          }
           const frames = (await this.#requireSession().request('stackTrace', args)).body;
           this.response(request, {
             stackFrames: frames.map(({ id, name, filename, line, column }) => ({
@@ -358,6 +452,10 @@ export class DAPAdapter {
         }
 
         case 'scopes': {
+          if(!this.#isStoppedThread(args.threadId)) {
+            this.response(request, { scopes: [] });
+            break;
+          }
           const scopes = (await this.#requireSession().request('scopes', args)).body;
           this.response(request, {
             scopes: scopes.map(({ name, reference, expensive }) => ({ name, variablesReference: reference, expensive: !!expensive })),
@@ -388,6 +486,7 @@ export class DAPAdapter {
 
         /* already DAP-shaped on the wire (see protocol.md) — pure passthrough */
         case 'evaluate':
+          if(!this.#isStoppedThread(args.threadId)) throw new Error('thread is not stopped');
           await this.#forward(request, args);
           break;
 

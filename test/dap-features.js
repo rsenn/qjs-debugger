@@ -4,7 +4,7 @@
  * qjsm test/dap-features.js [interpreter]   # needs an engine with patches 011 and 012
  * ```
  *
- * Needs an engine with patches 011-013. Each case launches test/cases/features.js, sets one kind of breakpoint, and
+ * Needs an engine with patches 011-014. Each case launches test/cases/features.js, sets one kind of breakpoint, and
  * lists the `i` seen at every stop.
  */
 import { spawn } from 'child_process';
@@ -231,5 +231,52 @@ const ev = r.find(s => s.extra?.ref !== undefined)?.extra;
 check('frame of eval code has a sourceReference', ev?.ref > 0 && ev.frames[0].source.name, JSON.stringify(ev?.frames?.[0]));
 check('source by sourceReference', /return v \+ 1;/.test(ev?.byRef?.body?.content ?? '') && ev.byRefSource?.body?.content == ev.byRef.body.content, JSON.stringify(ev?.byRef));
 check('output events', outputs.some(o => o.category == 'stdout' && /to stdout/.test(o.output)) && outputs.some(o => o.category == 'stderr' && /to stderr/.test(o.output)), JSON.stringify(outputs.slice(0, 6)));
+
+/* group 3: threads, stepInTargets, breakpointLocations, restart */
+target = join(here, 'cases', 'targets.js');
+r = await run(
+  async () => {
+    const bl = await request('breakpointLocations', { source: { path: target }, line: 1, endLine: 11 });
+    check('breakpointLocations answers lines', bl.success && bl.body.breakpoints.length > 0 && bl.body.breakpoints.every(b => b.line >= 1), JSON.stringify(bl));
+    await request('setBreakpoints', { source: { path: target }, breakpoints: [{ line: 8 }] });
+  },
+  async (top, e) => {
+    const x = {};
+    const th = await request('threads');
+    x.threads = th.body?.threads;
+    x.otherStack = await request('stackTrace', { threadId: (x.threads?.[0]?.id ?? 1) + 100 });
+    x.otherEval = await request('evaluate', { expression: '1', frameId: top.id, threadId: 999 });
+    const t = await request('stepInTargets', { frameId: top.id });
+    x.targets = t.body?.targets;
+    if(x.targets?.length == 2) {
+      await request('stepIn', { threadId: e.body.threadId, targetId: x.targets[1].id });
+      const stop = await waitEvent('stopped');
+      x.stepReason = stop.body.reason;
+      x.stack = (await request('stackTrace', { threadId: stop.body.threadId })).body.stackFrames.slice(0, 2).map(f => `${f.name}:${f.line}`);
+    }
+    return x;
+  },
+);
+const tg = r[0]?.extra;
+check('threads from the engine', tg?.threads?.length >= 1 && tg.threads[0].id > 0 && tg.threads[0].name, JSON.stringify(tg?.threads));
+check('other threads have no frames', tg?.otherStack?.body?.stackFrames?.length == 0 && tg.otherEval.success === false, JSON.stringify([tg?.otherStack, tg?.otherEval]).slice(0, 300));
+check('stepInTargets: two calls on the line', tg?.targets?.length == 2 && tg.targets.every(t => t.label), JSON.stringify(tg?.targets));
+check('stepIn with targetId enters the second callee', tg?.stepReason == 'stepIn' && /^g:/.test(tg.stack?.[0] ?? ''), JSON.stringify([tg?.stepReason, tg?.stack]));
+
+/* restart: relaunch the same configuration, the breakpoints come back */
+{
+  start();
+  await request('initialize', { adapterID: 'qjs', linesStartAt1: true, columnsStartAt1: true });
+  await request('launch', { program: target, interpreter, stopOnEntry: false });
+  await waitEvent('initialized');
+  await request('setBreakpoints', { source: { path: target }, breakpoints: [{ line: 8 }] });
+  await request('configurationDone');
+  const first = await waitEvent('stopped');
+  const rs = await request('restart', {});
+  const second = await waitAny('stopped', 'terminated');
+  check('restart relaunches and the breakpoint fires again', rs.success && first.body.reason == 'breakpoint' && second.event == 'stopped' && second.body.reason == 'breakpoint', JSON.stringify([rs, second]).slice(0, 300));
+  await request('disconnect');
+  child.kill();
+}
 
 exit(failures ? 1 : 0);

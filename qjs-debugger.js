@@ -583,7 +583,10 @@ function StartDAP(dbg) {
 
   /* launch: spawn a fresh engine for `program` (dbg.launchEngine(), same as the
      other modes) — listen defaults true (we accept, engine connects out) */
-  adapter.onLaunch = async args => {
+  let launchArgs = null; /* the last launch configuration, relaunched by 'restart' */
+
+  const launch = async args => {
+    launchArgs = args;
     if(!args.program) throw new Error("launch requires 'program'");
     configure(args, true);
     dbg.setProgram(args.program, args.args ?? []);
@@ -593,6 +596,17 @@ function StartDAP(dbg) {
     adapter.attachSession(dbg.session);
     watch(dbg.session);
     status(`launched, process ${dbg.child?.pid ?? '?'} connected${stopOnEntry ? ', stopping on entry' : ''}`);
+  };
+  adapter.onLaunch = launch;
+
+  /* restart: kill the debuggee and start the same configuration again (launch mode only); the
+     adapter replays the client's breakpoints into the new session */
+  adapter.onRestart = async args => {
+    if(!launchArgs) throw new Error('restart is only supported for launched programs');
+    const config = { ...launchArgs, ...args };
+    status('restarting');
+    if(dbg.child) dbg.cmdKill();
+    await launch(config);
   };
 
   /* attach: connect to (or accept from) an already-running engine at

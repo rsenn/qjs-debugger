@@ -195,6 +195,16 @@ export class DebugSession {
     return this.sendMessage({ type: 'stopOnException', stopOnException, ...(uncaughtOnly ? { uncaughtOnly: true } : {}) });
   }
 
+  /** all contexts of the runtime: [{ id, name, stopped }] (engine patch 014) */
+  async threads() {
+    return (await this.request('threads')).body;
+  }
+
+  /** [{ line }] lines with code in the file's known functions; empty means unknown (engine patch 014) */
+  async breakpointLocations(path, line, endLine) {
+    return (await this.request('breakpointLocations', { path, line, ...(endLine ? { endLine } : {}) })).body;
+  }
+
   /** the thrown value of the current exception stop: { breakMode, exceptionId, description, details } */
   async exceptionInfo() {
     return (await this.request('exceptionInfo')).body;
