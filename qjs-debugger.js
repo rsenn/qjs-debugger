@@ -332,17 +332,21 @@ async function StartServer(dbg, { port = 8998 } = {}) {
 
   /* GET /source?path=<abs>, for stack frames outside demoDir (our targets
      are always given as absolute paths) — same as qjs-lws's own
-     examples/debugger/server.js. */
+     examples/debugger/server.js. Any *.js is served; other names only when
+     they are the program or one of its sources (a script without extension). */
   function serveSource(wsi) {
     const m = (wsi.headers?.['uri-args'] ?? '').match(/(?:^|&)path=([^&]*)/);
     let path = m ? decodeURIComponent(m[1]) : null;
 
     /* frame filenames are relative to the debuggee's working directory */
-    if(path && !path.startsWith('/')) path = join(dbg.cwd ?? getcwd()[0], path);
+    const base = dbg.cwd ?? getcwd()[0];
+    if(path) path = resolve(base, path);
 
-    if(!path || !path.endsWith('.js')) {
+    const isSource = () => [dbg.program, ...dbg.sourceFiles()].some(f => f && resolve(base, f) === path);
+
+    if(!path || !(path.endsWith('.js') || isSource())) {
       wsi.respond(400, { 'content-type': 'text/plain' });
-      wsi.write('bad request: missing or non-.js path\n', LWS_WRITE_HTTP_FINAL);
+      wsi.write('bad request: missing path or not a source file\n', LWS_WRITE_HTTP_FINAL);
       return;
     }
 
@@ -355,7 +359,7 @@ async function StartServer(dbg, { port = 8998 } = {}) {
       return;
     }
 
-    wsi.respond(200, { 'content-type': 'text/javascript' }, content.length);
+    wsi.respond(200, { 'content-type': 'text/javascript' }, new TextEncoder().encode(content).length);
     wsi.write(content, LWS_WRITE_HTTP_FINAL);
   }
 

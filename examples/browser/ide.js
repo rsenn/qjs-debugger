@@ -296,10 +296,22 @@ async function showSource(filename, line) {
    (the `sources` of the state event). Retracts to a strip; the border drags. */
 const treeEl = document.getElementById('tree');
 const treeBody = document.getElementById('treeBody');
-const treeState = { mode: 'all', sorted: true, root: null, open: new Set(), dirs: new Map() };
+const treeState = { mode: 'all', sorted: true, root: null, open: new Set(), closed: new Set() /* 'imports' folders */, dirs: new Map() };
 
 const absOf = f => (f.startsWith('/') || !treeState.root ? f : `${treeState.root}/${f.replace(/^\.\//, '')}`);
-const relOf = f => (treeState.root && f.startsWith(treeState.root + '/') ? f.slice(treeState.root.length + 1) : f);
+/* an absolute path as seen from the working directory, with leading '..' when outside it */
+function relOf(f) {
+  if(!treeState.root || !f.startsWith('/')) return f;
+
+  const parts = s => s.split('/').filter(p => p && p != '.');
+  const from = parts(treeState.root),
+    to = [];
+  for(const p of parts(f)) p == '..' ? to.pop() : to.push(p);
+
+  let i = 0;
+  while(i < from.length && i < to.length && from[i] === to[i]) i++;
+  return [...from.slice(i).map(() => '..'), ...to.slice(i)].join('/') || '.';
+}
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 /* the name the engine knows a file by: the entry script as given, the rest absolute */
 const engineName = abs => (program && absOf(program) === abs ? program : abs);
@@ -325,13 +337,58 @@ async function loadDir(path) {
   renderTree();
 }
 
+/* the imported files as a tree of the folders in their relative paths; a chain of folders
+   holding nothing but the next one ('../../usr/local/lib') is one node */
+function importRows() {
+  if(!treeState.root) return []; /* paths are relative to it: wait for /tree */
+
+  const node = () => ({ dirs: new Map(), files: [] });
+  const top = node();
+  const seen = new Set();
+
+  for(const file of [program, ...sources].filter(Boolean)) {
+    const rel = relOf(absOf(file));
+    if(seen.has(rel)) continue;
+    seen.add(rel);
+
+    const parts = rel.split('/');
+    const name = parts.pop();
+    let at = top;
+    for(const part of parts) {
+      if(!at.dirs.has(part)) at.dirs.set(part, node());
+      at = at.dirs.get(part);
+    }
+    at.files.push({ name, path: absOf(file), rel, file });
+  }
+
+  const rows = [];
+  const walk = (at, prefix, depth) => {
+    const dirs = [...at.dirs].map(([name, below]) => {
+      while(!below.files.length && below.dirs.size == 1) {
+        const [[next, only]] = below.dirs;
+        name = `${name}/${next}`;
+        below = only;
+      }
+      return { name, path: `${prefix}${name}`, below };
+    });
+    if(treeState.sorted) (dirs.sort(byName), at.files.sort(byName));
+
+    for(const { name, path, below } of dirs) {
+      const open = !treeState.closed.has(path);
+      rows.push({ name, path, rel: path, dir: true, depth, open });
+      if(open) walk(below, `${path}/`, depth + 1);
+    }
+    for(const f of at.files) rows.push({ ...f, depth });
+  };
+
+  walk(top, '', 0);
+  return rows;
+}
+
 function treeRows() {
   const rows = [];
 
-  if(treeState.mode == 'imports') {
-    for(const f of new Set([program, ...sources].filter(Boolean))) rows.push({ name: relOf(absOf(f)), path: absOf(f), file: f, depth: 0 });
-    return treeState.sorted ? rows.sort(byName) : rows;
-  }
+  if(treeState.mode == 'imports') return importRows();
 
   const walk = (dir, depth) => {
     const list = treeState.dirs.get(dir);
@@ -352,7 +409,7 @@ function treeRows() {
 }
 
 function renderTree() {
-  if(treeState.mode == 'all' && !treeState.root && !treeState.dirs.has('')) loadDir('');
+  if(!treeState.root && !treeState.dirs.has('')) loadDir(''); /* both views need the root */
 
   const cur = curFile && absOf(curFile);
   const marked = new Set(bpList.map(b => absOf(b.file)));
@@ -360,10 +417,10 @@ function renderTree() {
 
   for(const r of treeRows()) {
     const row = document.createElement('div');
-    const runnable = r.dir || r.file || r.name.endsWith('.js');
+    const runnable = r.dir || r.file || r.name.endsWith('.js') || (program && r.path === absOf(program));
     row.className = `trow${r.dir ? ' dir' : ''}${runnable ? '' : ' dim'}${r.path === cur ? ' cur' : ''}`;
     row.style.paddingLeft = `${8 + r.depth * 12}px`;
-    row.title = r.path;
+    row.title = r.rel ?? relOf(r.path);
     row.textContent = `${r.dir ? (r.open ? '▾ ' : '▸ ') : ''}${r.name}`;
 
     if(!r.dir && marked.has(r.path)) {
@@ -375,7 +432,8 @@ function renderTree() {
 
     if(r.dir)
       row.addEventListener('click', () => {
-        if(treeState.open.delete(r.path)) treeState.dirs.delete(r.path);
+        if(treeState.mode == 'imports') treeState.closed.delete(r.path) || treeState.closed.add(r.path);
+        else if(treeState.open.delete(r.path)) treeState.dirs.delete(r.path);
         else treeState.open.add(r.path);
         renderTree();
       });
