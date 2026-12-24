@@ -47,6 +47,7 @@ export class RemoteDebugger {
   lastStop = null;
   lastRepeat = null;
   nextBpNum = 0;
+  stopOnException = false;
 
   /* set by the GUI */
   print = text => this.#backlog.push(text);
@@ -162,6 +163,7 @@ export class RemoteDebugger {
     this.sources = s.sources ?? this.sources;
     if(s.lastRepeat !== undefined) this.lastRepeat = s.lastRepeat;
     this.breakpoints = s.breakpoints ?? this.breakpoints;
+    this.stopOnException = s.stopOnException ?? this.stopOnException;
     this.displays = s.displays ?? this.displays;
     if(state == 'exited' && (s.exited || this.#state != 'exited')) this.lastStop = { type: 'exited' };
     else if(state != 'exited') this.lastStop = s.reason ? { reason: s.reason } : null;

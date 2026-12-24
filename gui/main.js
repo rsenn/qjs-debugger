@@ -17,6 +17,7 @@ import { setTimeout } from 'os';
 import { exit } from 'std';
 import { CONTEXT_VERSION_MAJOR, CONTEXT_VERSION_MINOR, context, createStandardCursor, KEY_ESCAPE, KEY_LEFT_CONTROL, KEY_RIGHT_CONTROL, KEY_F5, KEY_F10, KEY_F11, OPENGL_CORE_PROFILE, OPENGL_FORWARD_COMPAT, OPENGL_PROFILE, poll, RESIZABLE, SAMPLES, Window } from 'glfw';
 import { ANTIALIAS, CreateGL3, DeleteGL3, STENCIL_STROKES } from 'nanovg';
+import { readFileSync } from 'fs';
 import { dirname, getcwd, resolve } from 'path';
 import { colors, FONT_SIZE, metrics, loadFont, changeFontSize } from './theme.js';
 import { centerY, contains, fillRect, label, panel, roundRect, scrollbarHit, scrollbarOffset, strokeRect, text, textWidth } from './widgets.js';
@@ -26,6 +27,7 @@ import { ContextMenu } from './context-menu.js';
 import { SearchPane } from './search-pane.js';
 import { SourcePane } from './source-pane.js';
 import { StackPane } from './stack-pane.js';
+import { BreakpointsPane } from './breakpoints-pane.js';
 import { OutlinePane } from './outline-pane.js';
 import { appendHistory, loadHistory, loadSettings, saveSettings } from './settings.js';
 import { TreePane } from './tree-pane.js';
@@ -56,8 +58,20 @@ const CURSOR_SHAPES = { arrow: 0x36001, ibeam: 0x36002, hand: 0x36004, hresize: 
 /* words the source menu and the hover do not evaluate */
 const KEYWORDS = /^(async|await|break|case|catch|class|const|continue|debugger|default|delete|do|else|export|extends|false|finally|for|from|function|if|import|in|instanceof|let|new|null|of|return|static|super|switch|throw|true|try|typeof|var|void|while|with|yield)$/;
 
+const SAVE_MS = 1000; /* how often the session is looked at for changes */
+
+/* whether `file` can be read */
+function exists(file) {
+  try {
+    return readFileSync(file) !== undefined;
+  } catch(e) {
+    return false;
+  }
+}
+
 export function StartGUI(dbg) {
   const app = new GuiApp(dbg);
+  app.restoreSession();
   app.initWindow();
   app.start();
   return app;
@@ -82,7 +96,12 @@ export class GuiApp {
   /* each: null | 'pending' | [{ name, value, variablesReference }] — selected frame's scopes */
   vars = { local: null, closure: null, global: null };
   varChildren = new Map(); /* ref -> rows | 'pending' (refs are valid per pause only) */
-  expandedVars = new Set();
+  expandedVars = new Set(); /* path keys of the open nodes: they outlive the pause */
+  fullText = null; /* what a cut value under the pointer says in full */
+  #before = new Map(); /* path key -> value at the previous stop in this frame */
+  #now = new Map(); /* and as shown at this one */
+  #frameKey = null;
+  #click = { key: null, at: 0 };
   expandedSections = new Set(['local', 'closure']); /* global starts collapsed: dozens of builtins */
   displayValues = []; /* [{ num, expr, value }] evaluated at each stop */
   #varsSeq = 0;
@@ -95,6 +114,8 @@ export class GuiApp {
     this.search = new SearchPane();
     this.menu = new ContextMenu();
     this.stack = new StackPane();
+    this.breakpointsPane = new BreakpointsPane();
+    this.stackTab = 'stack'; /* or 'breakpoints' */
     this.varsPane = new VarsPane();
     this.watches = new WatchPane();
     this.tree = new TreePane(getcwd());
@@ -146,26 +167,33 @@ export class GuiApp {
         this.tree.reveal(f.filename);
       }
       this.tree.setImports(this.dbg.sourceFiles());
-      this.#refreshVars();
+      this.stack.reset();
+      this.#refreshVars(true);
     } else {
       this.vars = { local: null, closure: null, global: null };
       this.#varsSeq++;
       this.#dispSeq++;
       this.varChildren.clear();
-      this.expandedVars.clear();
       this.displayValues = [];
-      this.varsPane.reset();
     }
   }
 
   /** Fetch the selected frame's locals/closure/global scopes and displays; panes render 'pending' meanwhile. */
-  #refreshVars() {
+  #refreshVars(stopped = false) {
     const { dbg } = this;
+    const f = dbg.stack[dbg.currentFrame];
+    const frameKey = f ? `${f.name}\n${f.filename}\n${dbg.stack.length - dbg.currentFrame}` : null;
+    const same = frameKey !== null && frameKey == this.#frameKey;
+
+    /* values are compared with the previous stop in the same frame */
+    if(!same) this.#before = new Map();
+    else if(stopped) this.#before = this.#now;
+    if(!same || stopped) this.#now = new Map();
+    this.#frameKey = frameKey;
 
     /* variablesReferences are only valid within one pause */
     this.varChildren.clear();
-    this.expandedVars.clear();
-    this.displayValues = [];
+    if(stopped || !same) this.displayValues = [];
 
     if(!dbg.session || !dbg.stack.length) {
       this.vars = { local: null, closure: null, global: null };
@@ -174,7 +202,8 @@ export class GuiApp {
 
     const frame = dbg.stack[dbg.currentFrame]?.id ?? 0;
     const seq = ++this.#varsSeq;
-    this.vars = { local: 'pending', closure: 'pending', global: 'pending' };
+    /* after a command in the same frame the old rows stay until the new ones are in */
+    if(stopped || !same) this.vars = { local: 'pending', closure: 'pending', global: 'pending' };
 
     for(const [section, scope] of [
       ['local', 1],
@@ -283,13 +312,28 @@ export class GuiApp {
     return [...tabs, { id: 'clear', name: 'Clear', x: c.x + c.w - w - 8, y: c.y + 4, w, h: titleH - 8 }];
   }
 
-  #drawConsoleHeader() {
+  /** the tabs of the stack's title bar */
+  stackHeader() {
+    const s = this.panes.stack;
+    let x = s.x + 4;
+
+    return [
+      ['stack', 'Stack'],
+      ['breakpoints', `Breakpoints${this.dbg.breakpoints.length ? ` (${this.dbg.breakpoints.length})` : ''}`],
+    ].map(([id, name]) => {
+      const r = { id, name, x, y: s.y + 1, w: textWidth(this.vg, name) + 20, h: metrics.titleH - 2 };
+      x += r.w + 4;
+      return r;
+    });
+  }
+
+  #drawTabs(tabs, shown) {
     const { vg, mouse } = this;
 
-    for(const r of this.consoleHeader()) {
-      const active = r.id == this.consoleTab;
+    for(const r of tabs) {
+      const active = r.id == shown;
       if(contains(r, mouse.x, mouse.y)) roundRect(vg, r.x, r.y, r.w, r.h, 4, colors.hover);
-      label(vg, r.x + (r.id == 'clear' ? 8 : 12), centerY(r.y, r.h, FONT_SIZE - 2), r.name, active ? colors.bright : colors.titleFg);
+      label(vg, r.x + (r.id == 'clear' ? 8 : r.id == 'stack' || r.id == 'breakpoints' ? 10 : 12), centerY(r.y, r.h, FONT_SIZE - 2), r.name, active ? colors.bright : colors.titleFg);
       if(active) fillRect(vg, r.x, r.y + r.h - 1, r.w, 2, colors.accent);
     }
   }
@@ -347,22 +391,48 @@ export class GuiApp {
   toggleVar(row) {
     if(!(row?.ref > 0)) return;
 
-    if(this.expandedVars.has(row.ref)) {
-      this.expandedVars.delete(row.ref);
-      return;
-    }
+    if(!this.expandedVars.delete(row.key)) this.expandedVars.add(row.key);
+  }
 
-    this.expandedVars.add(row.ref);
+  /** ask for the properties behind `ref`; returns 'pending' until they are in */
+  fetchChildren(ref) {
+    const seq = this.#varsSeq;
+    this.varChildren.set(ref, 'pending');
 
-    if(!this.varChildren.has(row.ref)) {
-      const seq = this.#varsSeq;
-      this.varChildren.set(row.ref, 'pending');
+    this.dbg.session
+      ?.variables(ref)
+      .then(vars => seq == this.#varsSeq && this.varChildren.set(ref, vars ?? []))
+      .catch(() => seq == this.#varsSeq && this.varChildren.set(ref, []));
 
-      this.dbg.session
-        ?.variables(row.ref)
-        .then(vars => seq == this.#varsSeq && this.varChildren.set(row.ref, vars ?? []))
-        .catch(() => seq == this.#varsSeq && this.varChildren.set(row.ref, []));
-    }
+    return 'pending';
+  }
+
+  /** note what `key` shows now; true when the previous stop showed something else */
+  markChanged(key, value) {
+    if(value === undefined) return false;
+
+    this.#now.set(key, String(value));
+    return this.#before.has(key) && this.#before.get(key) !== String(value);
+  }
+
+  /** a click on a variable: a second one right after it edits the value */
+  pickVar(row) {
+    if(row?.kind != 'var') return;
+
+    const now = Date.now(),
+      again = this.#click.key == row.key && now - this.#click.at < 400;
+    this.#click = { key: again ? null : row.key, at: now };
+    this.toggleVar(row);
+    /* on an object a double click is just open and close */
+    if(again && !(row.ref > 0)) this.editVar(row);
+  }
+
+  /** put the assignment of `row`'s value into the command line */
+  editVar(row) {
+    if(!row.expr || row.expr == 'this') return;
+
+    const value = row.type == 'string' ? JSON.stringify(String(row.value)) : row.ref > 0 ? '' : String(row.value);
+    this.prefill(`set var ${row.expr} = ${value}`);
   }
 
   /** Console input: echo the line and run it through the command queue. */
@@ -394,6 +464,8 @@ export class GuiApp {
       .catch(err => this.dbg.print(`${err?.message ?? err}`))
       .finally(() => {
         this.#cmdBusy = false;
+        /* the command may have assigned something */
+        if(this.dbg.stack.length && !this.dbg.busy) this.#refreshVars();
         this.#drainCommands();
       });
   }
@@ -437,6 +509,8 @@ export class GuiApp {
       this.search.open ? [this.search, this.search.listRect] : [this.source, content.source && this.source.codeRect],
       [this.varsPane, content.vars],
       [this.watches, content.watches && this.watches.listRect(content.watches)],
+      [this.stack, content.stack],
+      [this.breakpointsPane, content.breakpoints],
       [this.consoleViews[0], content.console],
     ];
 
@@ -485,7 +559,8 @@ export class GuiApp {
     Window.hint(RESIZABLE, true);
     Window.hint(SAMPLES, 4);
 
-    this.window = context.current = new Window(1280, 900, `qjs-debugger — ${this.dbg.program ?? '(no program)'}`);
+    const size = (this.#session && this.settings.window) || [1280, 900];
+    this.window = context.current = new Window(...size, `qjs-debugger — ${this.dbg.program ?? '(no program)'}`);
 
     const { width, height } = this.window.size;
     this.width = width;
@@ -532,6 +607,7 @@ export class GuiApp {
     else if(content.source && contains(content.source, x, y)) shape = this.source.tabAt(x, y) || this.source.gutterHit(x, y) != null ? 'hand' : 'ibeam';
     else if(content.vars && contains(this.filterRect(), x, y)) shape = 'ibeam';
     else if(contains(panes.console, x, y) && this.consoleHeader().some(r => contains(r, x, y))) shape = 'hand';
+    else if(this.stackHeader().some(r => contains(r, x, y)) || (content.breakpoints && this.breakpointsPane.rowAt(this, x, y))) shape = 'hand';
     else if(content.stack && contains(content.stack, x, y)) shape = this.stack.rowAt(this, content.stack, x, y) >= 0 ? 'hand' : 'arrow';
     else if(content.vars && contains(content.vars, x, y)) {
       const row = this.varsPane.rowAt(content.vars, x, y);
@@ -629,6 +705,10 @@ export class GuiApp {
           if(tab) return app.source.show(tab, app.dbg.stack[app.dbg.currentFrame]?.filename == tab ? app.dbg.stack[app.dbg.currentFrame].line : 0);
           const line = app.source.gutterHit(x, y);
           if(line != null && app.source.file) app.dbg.toggleBreakpoint(app.source.file, line, { trace: app.shiftHeld() });
+        } else if(app.stackHeader().some(r => contains(r, x, y))) {
+          app.stackTab = app.stackHeader().find(r => contains(r, x, y)).id;
+        } else if(content.breakpoints && contains(content.breakpoints, x, y)) {
+          app.pickBreakpoint(app.breakpointsPane.rowAt(app, x, y));
         } else if(content.stack && contains(content.stack, x, y)) {
           app.selectFrame(app.stack.rowAt(app, content.stack, x, y));
         } else if(contains(app.filterRect(), x, y)) {
@@ -636,7 +716,7 @@ export class GuiApp {
         } else if(content.vars && contains(content.vars, x, y)) {
           const row = app.varsPane.rowAt(content.vars, x, y);
           if(row?.kind == 'section') app.toggleSection(row.section);
-          else app.toggleVar(row);
+          else app.pickVar(row);
         } else if(content.watches && contains(content.watches, x, y)) {
           if(contains(app.watches.inputRect(content.watches), x, y)) {
             app.focusedInput = app.watchInput;
@@ -675,6 +755,7 @@ export class GuiApp {
         else if(contains(app.panes.tree, x, y)) app.tree.scrollBy(lines);
         else if(contains(app.panes.source, x, y)) (app.search.open ? app.search : app.source).scrollBy(lines);
         else if(contains(app.panes.vars, x, y)) app.varsPane.scrollBy(lines);
+        else if(contains(app.panes.stack, x, y)) (app.stackTab == 'stack' ? app.stack : app.breakpointsPane).scrollBy(lines);
         else if(contains(app.panes.watches, x, y)) app.watches.scrollBy(lines);
         else if(contains(app.panes.console, x, y)) app.consoleViews[0].scrollBy(-lines);
       },
@@ -700,7 +781,15 @@ export class GuiApp {
           app.focusedInput = app.consoleViews[1];
         } else if(key == KEY_ESCAPE) app.running = app.embedded;
         else if(key == KEY_F5) app.command(mods & MOD_SHIFT ? 'kill' : 'continue');
-        else if(key == 295 /* F6 */ || key == 298 /* F9 */) app.command('pause');
+        else if(key == 295 /* F6 */) app.command('pause');
+        else if(app.search.open && (key == 298 || (key == KEY_F10 && mods & MOD_CONTROL))) return; /* the source is covered */
+        else if(key == 298 /* F9 */) {
+          const line = app.#keyLine();
+          if(line != null && app.source.file) app.dbg.toggleBreakpoint(app.source.file, line);
+        } else if(key == KEY_F10 && mods & MOD_CONTROL) {
+          const line = app.#keyLine();
+          if(line != null && app.source.file && !app.dbg.busy) app.runTo(app.source.file, line);
+        }
         else if(key == 301 /* F12 */) app.command('finish');
         else if(key == KEY_F10) app.command('next');
         else if(key == KEY_F11) app.command(mods & MOD_SHIFT ? 'finish' : 'step');
@@ -771,6 +860,7 @@ export class GuiApp {
     const rect = this.content.tree;
 
     this.menu.close();
+    if(this.content.breakpoints && contains(this.content.breakpoints, x, y)) return this.#openBreakpointsMenu(x, y);
     if(!this.search.open && this.content.source && contains(this.content.source, x, y)) return this.#openSourceMenu(x, y);
     if(this.content.outline && contains(this.content.outline, x, y)) return this.#openOutlineMenu(x, y);
     if(!rect || !contains(rect, x, y)) return this.#openCopyMenu(x, y);
@@ -795,6 +885,64 @@ export class GuiApp {
       this.width,
       this.height,
     );
+  }
+
+  /** run a command for a click: its output goes to the console */
+  run(line) {
+    this.dbg.execute(line)?.catch(err => this.dbg.print(`${err?.message ?? err}`));
+  }
+
+  /** put `line` into the command line, to be completed and entered */
+  prefill(line) {
+    this.consoleTab = 'console';
+    this.focusedInput = this.cmdline;
+    this.cmdline.text = line;
+    this.cmdline.cursor = line.length;
+  }
+
+  /** a click into the breakpoints list */
+  pickBreakpoint(hit) {
+    if(!hit) return;
+    if(hit.exceptions) return this.run(this.dbg.stopOnException ? 'catch off' : 'catch throw');
+
+    const { bp, part } = hit;
+    if(part == 'box') this.run(`${bp.disabled ? 'enable' : 'disable'} ${bp.num}`);
+    else if(part == 'remove') this.run(`delete ${bp.num}`);
+    else this.source.show(bp.file, bp.line, { mark: bp.line });
+  }
+
+  #breakpointItems(bp) {
+    return [
+      { label: `${bp.disabled ? 'Enable' : 'Disable'} breakpoint ${bp.num}`, action: () => this.run(`${bp.disabled ? 'enable' : 'disable'} ${bp.num}`) },
+      { label: 'Edit condition...', action: () => this.prefill(`condition ${bp.num} ${bp.condition ?? ''}`) },
+      { label: 'Set ignore count...', action: () => this.prefill(`ignore ${bp.num} `) },
+    ];
+  }
+
+  #openBreakpointsMenu(x, y) {
+    const bp = this.breakpointsPane.rowAt(this, x, y)?.bp;
+    const any = this.dbg.breakpoints.length > 0;
+
+    this.menu.show(
+      x,
+      y,
+      [
+        ...(bp ? [...this.#breakpointItems(bp), { label: 'Delete breakpoint', action: () => this.run(`delete ${bp.num}`) }] : []),
+        { label: 'Enable all', enabled: any, action: () => this.run('enable') },
+        { label: 'Disable all', enabled: any, action: () => this.run('disable') },
+        { label: 'Delete all', enabled: any, action: () => this.run(`delete ${this.dbg.breakpoints.map(b => b.num).join(' ')}`) },
+      ],
+      this.width,
+      this.height,
+    );
+  }
+
+  /** the source line a key acts on: under the pointer, else marked, else the stop line */
+  #keyLine() {
+    const { source, dbg } = this;
+    const f = dbg.stack[dbg.currentFrame];
+
+    return source.lineAt(this.mouse.x, this.mouse.y) ?? source.mark ?? (f?.filename == source.file ? f.line : null);
   }
 
   /** put `text` on the clipboard */
@@ -829,10 +977,18 @@ export class GuiApp {
     } else if(inside('vars')) {
       const row = this.varsPane.rowAt(content.vars, x, y);
       if(row?.kind == 'var')
-        items = this.#copyItems([
-          ['Copy value', row.value],
-          ['Copy name', row.label],
-        ]);
+        items = [
+          ...(row.expr
+            ? [
+                { label: 'Set value...', enabled: row.expr != 'this', action: () => this.editVar(row) },
+                { label: `Add watch '${row.expr}'`, action: () => this.addWatch(row.expr) },
+              ]
+            : []),
+          ...this.#copyItems([
+            ['Copy value', row.value],
+            ['Copy name', row.label],
+          ]),
+        ];
     } else if(inside('watches')) {
       const row = this.watches.rowAt(content.watches, x, y);
       const shown = row && this.displayValues.find(d => d.num == row.num);
@@ -864,13 +1020,14 @@ export class GuiApp {
     const { file } = source;
     const near = source.wordNear(x, y);
     const word = near && !KEYWORDS.test(near.expr) ? near : null;
-    const set = dbg.breakpoints.some(b => b.file == file && b.line == line);
+    const set = dbg.breakpoints.find(b => b.file == file && b.line == line);
     const info = word ? { label: word.expr, info: true } : null;
     const items = [
       ...(info ? [info] : []),
       { label: 'Run to here...', enabled: !dbg.busy && (!!dbg.child || !dbg.unsupported?.has('run')), action: () => this.runTo(file, line) },
       { label: word ? `Add watch '${word.expr}'` : 'Add watch...', action: () => (word ? this.addWatch(word.expr) : (this.focusedInput = this.watchInput)) },
       { label: `${set ? 'Remove' : 'Add'} breakpoint`, action: () => dbg.toggleBreakpoint(file, line) },
+      ...(set ? this.#breakpointItems(set) : [{ label: 'Add conditional breakpoint...', action: () => this.prefill(`break ${file}:${line} if `) }]),
       ...this.#copyItems([
         ['Copy identifier', word?.expr],
         ['Copy line', source.lines?.[line - 1]],
@@ -928,7 +1085,7 @@ export class GuiApp {
   }
 
   #saveOutline() {
-    saveSettings(Object.assign(this.settings, { outline: this.tree.outline, kinds: this.outline.kinds }));
+    saveSettings((this.settings = Object.assign(loadSettings(), { outline: this.tree.outline, kinds: this.outline.kinds })));
   }
 
   /** the outline kind whose title bar toggle is under (x, y), or null */
@@ -1007,6 +1164,7 @@ export class GuiApp {
     const { vg, panes } = this;
 
     vg.BeginFrame(this.width, this.height, this.pixelRatio());
+    this.fullText = null; /* the panes set it again */
 
     fillRect(vg, 0, 0, this.width, this.height, colors.bg);
 
@@ -1016,7 +1174,11 @@ export class GuiApp {
     const src = panes.source;
     this.content.source = { x: src.x + 1, y: src.y, w: src.w - 2, h: src.h };
     this.source.draw(this, this.content.source);
-    this.stack.draw(this, (this.content.stack = panel(vg, panes.stack, 'Stack')));
+    const stackContent = panel(vg, panes.stack, '');
+    this.#drawTabs(this.stackHeader(), this.stackTab);
+    this.content.stack = this.stackTab == 'stack' ? stackContent : null;
+    this.content.breakpoints = this.stackTab == 'breakpoints' ? stackContent : null;
+    (this.stackTab == 'stack' ? this.stack : this.breakpointsPane).draw(this, stackContent);
     this.content.vars = panel(vg, panes.vars, 'Variables');
     this.varsPane.filter = this.varFilter.text;
     this.varsPane.draw(this, this.content.vars);
@@ -1028,7 +1190,7 @@ export class GuiApp {
     const consoleContent = panel(vg, panes.console, '');
     const inputH = INPUT_H();
     const [log, input] = this.consoleViews;
-    this.#drawConsoleHeader();
+    this.#drawTabs(this.consoleHeader(), this.consoleTab);
     this.content.console = { ...consoleContent, h: consoleContent.h - inputH };
     log.draw(vg, this.content.console);
     this.content.consoleInput = { x: consoleContent.x, y: consoleContent.y + consoleContent.h - inputH, w: consoleContent.w, h: inputH };
@@ -1105,7 +1267,7 @@ export class GuiApp {
 
   #drawTooltip() {
     const button = this.menu.open ? null : this.#buttonTip();
-    const tip = this.menu.open ? null : (button ?? this.tooltip?.text);
+    const tip = this.menu.open ? null : (button ?? this.tooltip?.text ?? this.fullText);
     if(!tip) return;
 
     const { vg, mouse } = this;
@@ -1140,6 +1302,7 @@ export class GuiApp {
 
   tick() {
     if(!this.running || this.window.shouldClose) return this.shutdown();
+    if(Date.now() - this.#savedAt > SAVE_MS) this.saveSession();
 
     poll();
     this.#stepTreeAnimation();
@@ -1151,7 +1314,63 @@ export class GuiApp {
     setTimeout(() => this.tick(), FRAME_MS);
   }
 
+  #session = null; /* the program whose breakpoints and watches are kept */
+  #saved = '';
+  #savedAt = 0;
+
+  /**
+   * Bring back the breakpoints and watches of this program and the pane
+   * sizes, and keep them from now on. Only the native window does: in a
+   * browser the server owns the model.
+   */
+  restoreSession() {
+    const { dbg, settings } = this;
+    if(!dbg.program || dbg.external) return;
+
+    this.#session = resolve(dbg.program);
+    Object.assign(this.splits, settings.splits);
+
+    const { breakpoints = [], watches = [] } = settings.sessions?.[this.#session] ?? {};
+
+    for(const b of breakpoints) {
+      if(b.file && !exists(b.file)) continue;
+
+      const spec = b.spec ?? `${dbg.engineName(b.file)}:${b.line}`;
+      const bp = dbg.break(spec, { condition: b.condition, trace: b.trace, text: b.text });
+      if(!bp) continue;
+
+      if(b.ignore) dbg.cmdIgnore(`${bp.num} ${b.ignore}`);
+      if(b.disabled) dbg.setEnabled([bp.num], false);
+    }
+    for(const expr of watches) dbg.cmdDisplay(expr);
+  }
+
+  /** store what restoreSession() brings back, when it has changed */
+  saveSession() {
+    this.#savedAt = Date.now();
+    if(!this.#session) return;
+
+    const session = {
+      /* a function name follows the code when it moves, a line number cannot */
+      breakpoints: this.dbg.breakpoints
+        .filter(b => !b.temp)
+        .map(b => ({ ...(/:|^\d+$/.test(b.spec) ? { file: resolve(b.file), line: b.line } : { spec: b.spec }), condition: b.condition, trace: b.trace, text: b.text, ignore: b.ignore, disabled: b.disabled })),
+      watches: this.dbg.displays.map(d => d.expr),
+    };
+    const state = { splits: this.splits, window: [this.width, this.height], session };
+    const json = JSON.stringify(state);
+    if(json == this.#saved) return;
+
+    this.#saved = json;
+    /* read again: another window may have stored its program meanwhile */
+    const settings = (this.settings = loadSettings());
+    Object.assign(settings, { splits: state.splits, window: state.window });
+    settings.sessions = { ...settings.sessions, [this.#session]: session };
+    saveSettings(settings);
+  }
+
   shutdown() {
+    this.saveSession();
     if(this.dbg.child) this.dbg.cmdKill();
     DeleteGL3(this.vg);
     this.window.destroy();

@@ -7,7 +7,7 @@
  */
 
 import { colors, metrics } from './theme.js';
-import { centerY, contains, fit, label, roundRect, scrollbar, textWidth } from './widgets.js';
+import { centerY, contains, fillRect, fit, label, roundRect, scrollbar, textWidth } from './widgets.js';
 
 export const INPUT_H = () => metrics.rowH + 14; /* boxed edit line, also the console's */
 
@@ -72,7 +72,14 @@ export class WatchPane {
         label(vg, x, top, `${r.expr}:`, colors.varName, size);
         x += textWidth(vg, `${r.expr}:`, undefined, size) + 8;
 
-        if(r.value != undefined) label(vg, x, top, fit(vg, String(r.value).replace(/\s+/g, ' '), list.x + list.w - x - pad), colors.valObject, size);
+        if(r.value != undefined) {
+          const full = String(r.value).replace(/\s+/g, ' ');
+          const value = fit(vg, full, list.x + list.w - x - pad);
+          const changed = app.markChanged(`watch ${r.num}`, r.value);
+          if(changed) fillRect(vg, x - 4, row.y + 2, textWidth(vg, value, undefined, size) + 8, row.h - 4, colors.redGlow);
+          label(vg, x, top, value, changed ? colors.bright : colors.valObject, size);
+          if(contains(row, app.mouse.x, app.mouse.y) && value != full) app.fullText = `${r.expr} = ${full}`;
+        }
       }
 
       scrollbar(vg, list, this.#rows.length, this.#lastRows, this.#scroll);

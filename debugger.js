@@ -232,6 +232,8 @@ export class Debugger {
     i: 'info',
     d: 'delete',
     de: 'delete',
+    en: 'enable',
+    dis: 'disable',
     q: 'quit',
     u: 'up',
   };
@@ -248,6 +250,9 @@ export class Debugger {
     condition: ['cmdCondition', 'condition NUM [EXPR] -- stop at breakpoint NUM only when EXPR is true; without EXPR make it unconditional', false],
     watch: ['cmdWatch', 'watch [-l] EXPR -- stop when EXPR changes, checked after every statement; -l OBJ.PROP: the engine watches that property of that object, exactly and without stepping', false],
     delete: ['cmdDelete', 'delete [NUM...] -- delete breakpoints and watchpoints (d)', false],
+    enable: ['cmdEnable', 'enable [NUM...] -- enable breakpoints (en)', false],
+    disable: ['cmdDisable', 'disable [NUM...] -- keep breakpoints but do not stop at them (dis)', false],
+    ignore: ['cmdIgnore', 'ignore NUM COUNT -- pass breakpoint NUM the next COUNT times', false],
     catch: ['cmdCatch', 'catch [throw|off] -- stop on exceptions', false],
     continue: ['cmdContinue', 'continue -- resume execution (c)', true],
     next: ['cmdNext', 'next -- step over (n)', true],
@@ -311,6 +316,8 @@ export class Debugger {
 
     const sub = Debugger.subcommands[name];
     if(sub && !/\s/.test(rest)) return words(sub, rest);
+    if(['enable', 'disable', 'delete', 'ignore', 'condition'].includes(name) && /^\d*$/.test(rest))
+      return words(this.breakpoints.map(b => String(b.num)), rest);
     if(name == 'help') return words(Object.keys(Debugger.commands), rest);
 
     if(Debugger.expressionCommands.has(name) || (name == 'set' && /^var\s/.test(rest)) || (name == 'condition' && /^\d+\s/.test(rest)) || /\sif\s/.test(rest)) {
@@ -535,6 +542,7 @@ export class Debugger {
     }
 
     if(this.stopOnException) this.session.stopOnException(true);
+    for(const bp of this.breakpoints) delete bp.hits; /* counted per run */
     for(const file of new Set(this.breakpoints.map(b => b.file))) this.#sendBreakpoints(file);
 
     return entry;
@@ -624,7 +632,7 @@ export class Debugger {
 
   /** breakpoints set on the location of frame f */
   #breakpointsAt(f) {
-    return this.breakpoints.filter(b => b.file == f?.filename && b.line == f?.line);
+    return this.breakpoints.filter(b => !b.disabled && b.file == f?.filename && b.line == f?.line);
   }
 
   /** whether a value returned by the engine's evaluate counts as true */
@@ -770,11 +778,20 @@ export class Debugger {
       if(ev.reason == 'breakpoint') {
         const hits = this.#breakpointsAt(f);
         let hold = !hits.length;
-        for(const bp of hits)
-          if(!bp.condition || (await this.#conditionHolds(bp))) {
-            if(bp.trace) await this.#tracepointHit(bp, f);
-            else hold = true;
+        const held = [];
+        for(const bp of hits) {
+          if(bp.condition && !(await this.#conditionHolds(bp))) continue;
+          if(bp.ignore > 0) {
+            bp.ignore--;
+            bp.hits = (bp.hits ?? 0) + 1;
+          } else if(bp.trace) await this.#tracepointHit(bp, f);
+          else {
+            bp.hits = (bp.hits ?? 0) + 1;
+            hold = true;
+            held.push(bp);
           }
+        }
+        if(held.length) return { ev, watch: null, held };
         if(!hold) {
           /* the engine dropped the step when it hit the breakpoint */
           command = stepping ? this.#resumeStep(request, from) : 'continue';
@@ -814,7 +831,7 @@ export class Debugger {
     const stop = await this.#nextStop(command);
     if(!stop) return this.#terminated();
 
-    return this.#onStopped(stop.ev, stop.watch);
+    return this.#onStopped(stop.ev, stop.watch, true, stop.held);
   }
 
   /** shape of a frame in records */
@@ -831,7 +848,7 @@ export class Debugger {
     }
   }
 
-  async #onStopped(ev, watch = null, haveStack = true) {
+  async #onStopped(ev, watch = null, haveStack = true, held = []) {
     if(!haveStack) this.stack = await this.session.stackTrace();
     this.currentFrame = 0;
 
@@ -848,13 +865,15 @@ export class Debugger {
     } else {
       let prefix = '';
       if(reason == 'breakpoint') {
-        const bp = this.#breakpointsAt(f)[0];
+        /* report the first that held; every one-shot among them is used up */
+        const here = held.length ? held : this.#breakpointsAt(f).filter(b => !b.trace);
+        const bp = here[0];
         if(bp) {
           hitBp = bp;
           prefix = `${bp.temp ? 'Temporary breakpoint' : 'Breakpoint'} ${bp.num}, `;
 
-          if(bp.temp) {
-            this.breakpoints = this.breakpoints.filter(b => b !== bp);
+          if(here.some(b => b.temp)) {
+            this.breakpoints = this.breakpoints.filter(b => !(b.temp && here.includes(b)));
             this.#sendBreakpoints(bp.file);
           }
         }
@@ -920,7 +939,7 @@ export class Debugger {
     this.session?.breakpoints(
       file,
       this.breakpoints
-        .filter(b => b.file == file)
+        .filter(b => b.file == file && !b.disabled)
         .map(b => ({ line: b.line }))
         .sort((a, b) => a.line - b.line),
     );
@@ -1104,7 +1123,7 @@ export class Debugger {
 
   /** shape of a breakpoint in records */
   static breakpointRecord(b) {
-    return { num: b.num, file: b.file, line: b.line, spec: b.spec, ...(b.trace ? { trace: true, ...(b.text != null ? { text: b.text } : {}), hits: b.hits ?? 0 } : {}), ...(b.condition ? { condition: b.condition } : {}), ...(b.temp ? { temp: true } : {}) };
+    return { num: b.num, file: b.file, line: b.line, spec: b.spec, ...(b.trace ? { trace: true, ...(b.text != null ? { text: b.text } : {}) } : {}), ...(b.trace || b.hits ? { hits: b.hits ?? 0 } : {}), ...(b.disabled ? { disabled: true } : {}), ...(b.ignore ? { ignore: b.ignore } : {}), ...(b.condition ? { condition: b.condition } : {}), ...(b.temp ? { temp: true } : {}) };
   }
 
   /**
@@ -1316,7 +1335,7 @@ export class Debugger {
     if(ev?.closed) return this.#outcome(this.#terminated());
 
     const stop = await this.#nextStop('stepOut', ev);
-    return this.#outcome(stop ? await this.#onStopped(stop.ev, stop.watch) : this.#terminated());
+    return this.#outcome(stop ? await this.#onStopped(stop.ev, stop.watch, true, stop.held) : this.#terminated());
   }
 
   /** Add or remove a breakpoint, or with `trace` a tracepoint, at file:line (GUI gutter click); any kind there is removed. */
@@ -1333,6 +1352,45 @@ export class Debugger {
     }
 
     this.#sendBreakpoints(file);
+  }
+
+  /**
+   * Keep breakpoint NUM but do not stop at it (`disabled`), or stop again.
+   * Without numbers: all of them. Returns their records.
+   */
+  setEnabled(nums, enabled) {
+    const chosen = nums.length ? this.breakpoints.filter(b => nums.includes(b.num)) : [...this.breakpoints];
+
+    for(const num of nums) if(!chosen.some(b => b.num == num)) this.#fail(`No breakpoint number ${num}.`);
+
+    for(const bp of chosen) {
+      if(enabled) delete bp.disabled;
+      else bp.disabled = true;
+    }
+    for(const file of new Set(chosen.map(b => b.file))) this.#sendBreakpoints(file);
+
+    return chosen.map(Debugger.breakpointRecord);
+  }
+
+  cmdEnable(arg) {
+    return { breakpoints: this.setEnabled(arg ? arg.split(/[\s,]+/).map(Number) : [], true) };
+  }
+
+  cmdDisable(arg) {
+    return { breakpoints: this.setEnabled(arg ? arg.split(/[\s,]+/).map(Number) : [], false) };
+  }
+
+  cmdIgnore(arg) {
+    const m = arg.match(/^(\d+)\s+(\d+)$/);
+    if(!m) return void this.#fail('Usage: ignore NUM COUNT');
+
+    const bp = this.breakpoints.find(b => b.num == +m[1]);
+    if(!bp) return void this.#fail(`No breakpoint number ${m[1]}.`);
+
+    bp.ignore = +m[2];
+    this.print(bp.ignore ? `Will ignore next ${bp.ignore} crossings of breakpoint ${bp.num}.` : `Will stop next time breakpoint ${bp.num} is reached.`);
+
+    return { breakpoint: Debugger.breakpointRecord(bp) };
   }
 
   cmdDelete(arg) {
@@ -1421,7 +1479,7 @@ export class Debugger {
 
       const f = this.stack[0];
       if(/^step/i.test(stop.ev.reason ?? '') && !stop.watch && this.stack.length == depth && f.filename == start.filename && f.line <= start.line) continue;
-      return this.#onStopped(stop.ev, stop.watch);
+      return this.#onStopped(stop.ev, stop.watch, true, stop.held);
     }
   }
 
@@ -1704,7 +1762,7 @@ export class Debugger {
         return { breakpoints, watchpoints };
       }
       this.print('Num     Type           What');
-      for(const b of this.breakpoints) this.print(`${String(b.num).padEnd(8)}${b.trace ? 'tracepoint     ' : b.temp ? 'tbreakpoint    ' : 'breakpoint     '}${b.file}:${b.line}${b.spec != `${b.file}:${b.line}` ? ` (${b.spec})` : ''}${b.condition ? ` if ${b.condition}` : ''}${b.trace && b.text != null ? ` -- ${b.text}` : ''}${b.trace ? ` (${b.hits ?? 0} hits)` : ''}`);
+      for(const b of this.breakpoints) this.print(`${String(b.num).padEnd(8)}${b.trace ? 'tracepoint     ' : b.temp ? 'tbreakpoint    ' : 'breakpoint     '}${b.file}:${b.line}${b.spec != `${b.file}:${b.line}` ? ` (${b.spec})` : ''}${b.condition ? ` if ${b.condition}` : ''}${b.trace && b.text != null ? ` -- ${b.text}` : ''}${b.trace || b.hits ? ` (${b.hits ?? 0} hit${b.hits == 1 ? '' : 's'})` : ''}${b.ignore ? ` (ignore next ${b.ignore})` : ''}${b.disabled ? ' (disabled)' : ''}`);
       for(const w of this.watches) this.print(`${String(w.num).padEnd(8)}watchpoint     ${w.expr}`);
       return { breakpoints, watchpoints };
     } else if(is('locals')) {

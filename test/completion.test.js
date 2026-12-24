@@ -20,7 +20,7 @@ const dbg = new Debugger();
 dbg.identifiers = ['speed', 'spin'];
 const complete = line => dbg.getCompletions(line, line.length).tab;
 
-check('command name', complete('dis'), ['display']);
+check('command name', complete('dis'), ['disable', 'display']);
 check('info subcommand', complete('info br'), ['breakpoints']);
 check('set subcommand', complete('set v'), ['var']);
 check('identifier in watch', complete('watch sp'), ['speed', 'spin']);

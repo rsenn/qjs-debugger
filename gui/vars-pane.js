@@ -1,12 +1,14 @@
 /**
  * gui/vars-pane.js — variables of the selected frame as three
  * collapsible sections (Locals, Closure, Global), each an expandable
- * tree. The app owns all async state; this pane renders and hit-tests:
+ * tree. Open nodes are remembered by their property path, so they stay
+ * open from stop to stop. The app owns all async state; this pane renders
+ * and hit-tests:
  *
  *   app.vars             { local, closure, global }, each:
  *                         null | 'pending' | [{ name, value, variablesReference }]
  *   app.varChildren       Map(ref -> rows | 'pending')
- *   app.expandedVars      Set(ref)
+ *   app.expandedVars      Set(path key)
  *   app.expandedSections  Set('local' | 'closure' | 'global')
  */
 
@@ -30,8 +32,20 @@ function valueColor({ type, value }) {
   return colors.valObject;
 }
 
+/** how to write property `name` of `parent` (an expression, or null for a variable), or null */
+export function memberExpression(parent, name) {
+  const identifier = /^[A-Za-z_$][\w$]*$/.test(name);
+
+  if(name.startsWith('<') || name.startsWith('[') || name == '__proto__') return null;
+  if(parent === null) return identifier ? name : null;
+  if(/^(0|[1-9]\d*)$/.test(name)) return `${parent}[${name}]`;
+
+  return identifier ? `${parent}.${name}` : `${parent}[${JSON.stringify(name)}]`;
+}
+
 export class VarsPane {
   #scroll = 0;
+  #start = 0; /* first row drawn: #scroll, less while rows are still loading */
   #flat = []; /* rows of the last draw, for rowAt() */
   #lastRows = 1;
   filter = ''; /* show only the variables whose name contains it */
@@ -40,13 +54,9 @@ export class VarsPane {
     this.#scroll = Math.max(0, this.#scroll + n);
   }
 
-  reset() {
-    this.#scroll = 0;
-  }
-
   /* uniform scrollbar interface */
   get scrollInfo() {
-    return { total: this.#flat.length, visible: this.#lastRows, offset: this.#scroll };
+    return { total: this.#flat.length, visible: this.#lastRows, offset: this.#start };
   }
 
   setScrollOffset(o) {
@@ -60,16 +70,20 @@ export class VarsPane {
     /* the engine reuses one variablesReference per object, so cyclic
        graphs (obj.self = obj) repeat an expanded ref down the branch —
        `path` stops the descent there */
-    const visit = (v, depth, path) => {
+    const visit = (v, depth, path, parentKey, parentExpr) => {
       const ref = v.variablesReference | 0;
-      rows.push({ kind: 'var', label: String(v.name ?? '?'), value: v.value, type: v.type, depth, ref });
+      const name = String(v.name ?? '?');
+      const key = `${parentKey}\n${name}`;
+      const expr = depth > 1 && parentExpr === null ? null : memberExpression(parentExpr, name);
+      const open = ref > 0 && app.expandedVars.has(key) && !path.has(ref);
+      rows.push({ kind: 'var', label: name, value: v.value, type: v.type, depth, ref, key, expr, open, changed: app.markChanged(key, v.value) });
 
-      if(ref > 0 && app.expandedVars.has(ref) && !path.has(ref)) {
-        const kids = app.varChildren.get(ref);
+      if(open) {
+        const kids = app.varChildren.get(ref) ?? app.fetchChildren(ref);
         if(!Array.isArray(kids)) rows.push({ kind: 'info', label: '...', value: undefined, depth: depth + 1, ref: 0 });
         else {
           const branch = new Set(path).add(ref);
-          for(const k of kids) visit(k, depth + 1, branch);
+          for(const k of kids) visit(k, depth + 1, branch, key, expr);
         }
       }
     };
@@ -86,7 +100,7 @@ export class VarsPane {
         if(!vars.length) rows.push({ kind: 'info', label: '(none)', depth: 1, ref: 0 });
         else {
           const want = this.filter.toLowerCase();
-          for(const v of vars) if(!want || String(v.name).toLowerCase().includes(want)) visit(v, 1, new Set());
+          for(const v of vars) if(!want || String(v.name).toLowerCase().includes(want)) visit(v, 1, new Set(), section, null);
         }
       }
     }
@@ -113,11 +127,16 @@ export class VarsPane {
 
     const rows = Math.max(1, Math.floor((rect.h - pad) / rowH));
     const max = Math.max(0, this.#flat.length - rows);
-    if(this.#scroll > max) this.#scroll = max;
+    const start = Math.min(this.#scroll, max);
+    /* after a step the open nodes arrive over several frames: keep the wish until they are all in */
+    /* null: the program is running; 'pending' and '...': not all in yet */
+    const loading = SECTIONS.some(([section]) => !Array.isArray(app.vars[section])) || this.#flat.some(r => r.kind == 'info' && r.label == '...');
+    if(!loading) this.#scroll = start;
+    this.#start = start;
     this.#lastRows = rows;
 
     let y = rect.y + pad;
-    for(let i = this.#scroll; i < this.#flat.length && i < this.#scroll + rows; i++, y += rowH) {
+    for(let i = start; i < this.#flat.length && i < start + rows; i++, y += rowH) {
       const r = this.#flat[i];
       const row = { x: rect.x + 6, y, w: rect.w - 12, h: rowH };
       let x = row.x + pad + Math.max(0, r.depth - 1) * INDENT;
@@ -140,7 +159,7 @@ export class VarsPane {
         continue;
       }
 
-      if(r.ref > 0) chevron(vg, x + 4, y + rowH / 2, app.expandedVars.has(r.ref), colors.blue);
+      if(r.ref > 0) chevron(vg, x + 4, y + rowH / 2, r.open, colors.blue);
       x += 16;
 
       const name = `${r.label}:`;
@@ -148,11 +167,16 @@ export class VarsPane {
 
       /* the value right aligned, cut to what the name leaves free */
       const room = row.x + row.w - pad - x - textWidth(vg, name, undefined, size) - 8;
-      const value = fit(vg, String(r.value ?? '').replace(/\s+/g, ' '), room);
-      label(vg, row.x + row.w - pad - textWidth(vg, value, undefined, size), top, value, valueColor(r), size);
+      const full = String(r.value ?? '').replace(/\s+/g, ' ');
+      const value = fit(vg, full, room);
+      const at = row.x + row.w - pad - textWidth(vg, value, undefined, size);
+      /* what the last step changed stands out; a cut value shows in full under the pointer */
+      if(r.changed) fillRect(vg, at - 4, row.y + 2, row.x + row.w - pad - at + 8, row.h - 4, colors.redGlow);
+      label(vg, at, top, value, r.changed ? colors.bright : valueColor(r), size);
+      if(hover && value != full) app.fullText = `${r.label} = ${full}`;
     }
 
-    scrollbar(vg, rect, this.#flat.length, rows, this.#scroll);
+    scrollbar(vg, rect, this.#flat.length, rows, start);
 
     vg.Restore();
   }
@@ -160,7 +184,7 @@ export class VarsPane {
   /** Flattened row at (x, y) from the last draw, or null. */
   rowAt(rect, x, y) {
     const { listRowH: rowH, pad } = metrics;
-    const i = this.#scroll + Math.floor((y - rect.y - pad) / rowH);
+    const i = this.#start + Math.floor((y - rect.y - pad) / rowH);
     return this.#flat[i] ?? null;
   }
 }

@@ -1,0 +1,63 @@
+(qjs-dbg) break enable.js:2 if i > 99
+Breakpoint 1 at enable.js:2 if i > 99
+(qjs-dbg) break enable.js:2 if i == 1
+Breakpoint 2 at enable.js:2 if i == 1
+(qjs-dbg) run
+Starting program: qjsm enable.js
+Breakpoint 2, f () at enable.js:2
+2	  return i * 2;
+(qjs-dbg) ignore 2 0
+Will stop next time breakpoint 2 is reached.
+(qjs-dbg) disable 2
+(qjs-dbg) info breakpoints
+Num     Type           What
+1       breakpoint     enable.js:2 if i > 99
+2       breakpoint     enable.js:2 if i == 1 (1 hit) (disabled)
+(qjs-dbg) break enable.js:2
+Breakpoint 3 at enable.js:2
+(qjs-dbg) ignore 3 2
+Will ignore next 2 crossings of breakpoint 3.
+(qjs-dbg) continue
+Breakpoint 3, f () at enable.js:2
+2	  return i * 2;
+(qjs-dbg) print i
+$1 = 4
+(qjs-dbg) info breakpoints
+Num     Type           What
+1       breakpoint     enable.js:2 if i > 99
+2       breakpoint     enable.js:2 if i == 1 (1 hit) (disabled)
+3       breakpoint     enable.js:2 (3 hits)
+(qjs-dbg) dis 3
+(qjs-dbg) enable 2
+(qjs-dbg) run
+[Inferior (process N) killed]
+Starting program: qjsm enable.js
+Breakpoint 2, f () at enable.js:2
+2	  return i * 2;
+(qjs-dbg) print i
+$2 = 1
+(qjs-dbg) en
+(qjs-dbg) disable 1 3
+(qjs-dbg) ignore 2 0
+Will stop next time breakpoint 2 is reached.
+(qjs-dbg) continue
+20
+[Inferior (process N) exited normally]
+(qjs-dbg) disable 9
+No breakpoint number 9.
+(qjs-dbg) delete
+(qjs-dbg) info breakpoints
+No breakpoints or watchpoints.
+(qjs-dbg) break enable.js:2
+Breakpoint 4 at enable.js:2
+(qjs-dbg) tbreak enable.js:2
+Temporary breakpoint 5 at enable.js:2
+(qjs-dbg) run
+Starting program: qjsm enable.js
+Breakpoint 4, f () at enable.js:2
+2	  return i * 2;
+(qjs-dbg) info breakpoints
+Num     Type           What
+4       breakpoint     enable.js:2 (1 hit)
+(qjs-dbg) delete
+[Inferior (process N) killed]

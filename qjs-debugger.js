@@ -357,6 +357,7 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
         stack: dbg.stack,
         currentFrame: dbg.currentFrame,
         displays: dbg.displays,
+        stopOnException: dbg.stopOnException,
       },
     });
 

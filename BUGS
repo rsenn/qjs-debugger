@@ -7,3 +7,4 @@
 - qjs-lws: createServer() segfaults on the first request below a file mount that has 'extra_mimetypes' (seen with { '.wasm': 'application/wasm' }; not needed there, lws knows the type)
 - with qjsm the entry stop ('start', 'starti', and '-m server' for a script without main()) is in qjsm's own lib/loaders/nodeNames.js, not in the script
 - attach by pid: a process that is mostly idle (waiting in the event loop) opens its listener only after thousands of function calls or loop turns, since the engine polls the signal from its interrupt counter (quickjs js_debugger_poll_signal); the debugger gives up after 5s.
+- start on a script without main() stops in qjsm's own lib/loaders/nodeNames.js instead of the first statement of the script (seen with qjsm, 2026-12-24).

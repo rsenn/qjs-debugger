@@ -72,7 +72,7 @@ Result payloads by command:
 | command | keys |
 | --- | --- |
 | `run` `start` `starti` `continue` `next` `step` `finish` `until` | `state` (`stopped`/`exited`), `reason`, `file`, `line`, `function` or `code`, `signal` |
-| `break` `tbreak` `trace` `condition` | `breakpoint: { num, file, line, spec, condition?, temp?, trace?, text?, hits? }` |
+| `break` `tbreak` `trace` `condition` | `breakpoint: { num, file, line, spec, condition?, temp?, trace?, text?, hits?, disabled?, ignore? }` |
 | `watch` | `watchpoint: { num, expr, value? }` |
 | `delete` | `deleted: [num]` |
 | `print` `eval` `call` `set var` | `expr`, `value` (typed: number, boolean, null, string), `text`, `valueType`; `n` for print; `exception: true` if the expression threw |
@@ -94,6 +94,8 @@ A failed command gives `{"type":"result","command":"print","ok":false,"error":"T
 | `break LOC if EXPR` | stop only when EXPR is true (checked by the debugger, so a false condition costs one round trip) |
 | `condition NUM [EXPR]` | set, change or (no EXPR) remove the condition of breakpoint NUM. While stopped, EXPR is tried once: a SyntaxError is refused, other errors are accepted (the variable may only exist at the breakpoint) |
 | `tbreak LOC [if EXPR]` | one-shot breakpoint |
+| `enable [NUM...]`, `disable [NUM...]` | stop at breakpoints again, or keep them without stopping; without numbers all of them. Result: `breakpoints` |
+| `ignore NUM COUNT` | pass breakpoint NUM the next COUNT times. Result: `breakpoint` |
 | `trace LOC [if EXPR] [-- TEXT]` | tracepoint: prints `Trace N, fn () at file:line: TEXT` (`{expr}` in TEXT is replaced by its value in the top frame) and continues; VS Code logpoints (`logMessage`) behave the same |
 | `watch EXPR` | software watchpoint: while one exists, `continue` runs statement by statement (`next`) and stops when EXPR's text changes. Slow; EXPR is evaluated in the innermost frame |
 | `until [LOC]` | run to LOC; without it, `next` until the line is past the current one (leaves loops) |

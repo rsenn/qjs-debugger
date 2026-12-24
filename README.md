@@ -13,7 +13,7 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   `print`, `display`/`undisplay` (watches), `info
   breakpoints|locals|stack|frame|display`, `list`, `catch`, `kill`,
   `set args`, `set var`, `tbreak`, `trace LOC [if EXPR] [-- TEXT]` (a tracepoint: prints and keeps running), `break … if EXPR`, `watch`, `until`, `eval`, `call`,
-  `echo`, `info source|program`, `file`, `--args` on the command line, empty line repeats the
+  `enable`, `disable`, `ignore`, `echo`, `info source|program`, `file`, `--args` on the command line, empty line repeats the
   last stepping command, unique-prefix command matching and the usual
   single-letter aliases (`b`, `r`, `c`, `n`, `s`, `p`, `bt`, …).
 - **Breakpoints by location or name** — `file.js:12`, plain line numbers,
@@ -29,8 +29,19 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   pane sharing the `display` model, a console with a full gdb command
   line (completion + history), hover value tooltips, a files pane
   with an outline view (below), clickable scrollbars, and keyboard shortcuts, shown on the toolbar buttons. Right click in the
-  source view: Run to here, Add watch, Add/Remove breakpoint, with the value
-  of the identifier under the pointer on top.
+  source view: Run to here, Add watch, Add/Remove breakpoint (conditional,
+  enable/disable, ignore count), with the value of the identifier under the
+  pointer on top. F9 toggles a breakpoint at the line under the pointer (else
+  the stop line), Ctrl+F10 runs to it, F6 pauses.
+  The **Breakpoints** tab beside Stack lists them with their condition and hit
+  count: the box enables, a click shows the line, right click edits; its last
+  row stops on exceptions.
+  In **Variables**, what was opened stays open from step to step and values
+  the last step changed are marked (watches too). Double click a value, or
+  "Set value..." in the right click menu, to change it; "Add watch" there
+  watches a nested property. A cut value shows in full under the pointer.
+  The native window keeps breakpoints and watches per program, and the pane
+  and window sizes, in `$XDG_CONFIG_HOME/qjs-debugger/gui.json`.
   Right-click in the file tree: expand the branch or everything, collapse all, set a
   filter pattern (substring, or a glob with `*`/`?`; empty shows all). The tree hides
   what `.gitignore` in the working directory lists, or without one paths matching

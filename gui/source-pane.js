@@ -63,6 +63,11 @@ export class SourcePane {
   }
 
   /** the shown file's lines, or null; another array after every load() */
+  /** the line a search or outline click highlighted, or null */
+  get mark() {
+    return this.#mark || null;
+  }
+
   get lines() {
     return this.#lines;
   }
@@ -269,7 +274,8 @@ export class SourcePane {
     const f = dbg.stack[dbg.currentFrame];
     const stopLine = f?.filename == this.file ? f.line : -1;
     const here = dbg.breakpoints.filter(b => b.file == this.file);
-    const bpLines = new Map(here.map(b => [b.line, b]));
+    /* of two on a line the enabled one shows */
+    const bpLines = new Map([...here].sort((a, b) => !!b.disabled - !!a.disabled).map(b => [b.line, b]));
 
     const digits = String(this.#lines.length).length;
     const textX = code.x + this.#textOffset;
@@ -286,7 +292,8 @@ export class SourcePane {
         const cx = code.x + 11,
           cy = y + rowH / 2;
         /* tracepoint: hollow square, conditional breakpoint: ring, else a glowing dot */
-        if(bp.trace) roundRect(vg, cx - 5, cy - 5, 11, 11, 2, null, colors.trace);
+        if(bp.disabled) circle(vg, cx, cy, 4.5, null, colors.dim, 1.5);
+        else if(bp.trace) roundRect(vg, cx - 5, cy - 5, 11, 11, 2, null, colors.trace);
         else if(bp.condition) circle(vg, cx, cy, 4.5, null, colors.breakpoint, 2);
         else {
           circle(vg, cx, cy, 8, colors.redGlow);
