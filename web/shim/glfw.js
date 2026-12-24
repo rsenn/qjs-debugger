@@ -4,6 +4,8 @@
  * the device's resolution.
  */
 
+import { host } from './host.js';
+
 export const CONTEXT_VERSION_MAJOR = 0x22002;
 export const CONTEXT_VERSION_MINOR = 0x22003;
 export const OPENGL_PROFILE = 0x22008;
@@ -45,6 +47,7 @@ export class Window {
   shouldClose = false;
   #down = new Set();
   #wheel = [0, 0];
+  #field = null; /* holds the keyboard focus */
 
   constructor(width, height, title) {
     const canvas = (this.canvas = document.getElementById('canvas'));
@@ -99,7 +102,8 @@ export class Window {
     );
 
     window.addEventListener('keydown', e => {
-      if(forBrowser(e)) return;
+      /* dead keys and input methods: the browser composes in the text field */
+      if(forBrowser(e) || e.isComposing || e.keyCode == 229 || e.key == 'Dead' || e.key == 'Process') return;
       e.preventDefault();
 
       const key = keyOf(e);
@@ -115,8 +119,11 @@ export class Window {
     });
     window.addEventListener('blur', () => this.#down.clear());
     window.addEventListener('paste', e => {
-      for(const ch of e.clipboardData.getData('text').replace(/[\r\n]+/g, ' ')) this.handleChar?.(ch.codePointAt(0));
+      e.preventDefault();
+      this.#type(e.clipboardData.getData('text').replace(/[\r\n]+/g, ' '));
     });
+    this.#listenText();
+    this.#listenTouch(canvas, position);
 
     window.addEventListener('resize', () => {
       this.#fit();
@@ -124,6 +131,106 @@ export class Window {
       canvas.getContext('webgl2')?.viewport(0, 0, canvas.width, canvas.height);
       this.handleSize?.(this.width, this.height);
     });
+  }
+
+  #type(text) {
+    for(const ch of text) this.handleChar?.(ch.codePointAt(0));
+  }
+
+  /* a canvas gets no composed text (dead keys, IME, soft keyboards): an
+     invisible text field holds the focus and gives it */
+  #listenText() {
+    const field = (this.#field = document.createElement('textarea'));
+    field.setAttribute('aria-label', 'keyboard input');
+    field.autocapitalize = field.autocomplete = 'off';
+    field.spellcheck = false;
+    field.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none';
+    document.body.append(field);
+
+    field.addEventListener('compositionend', e => (this.#type(e.data), (field.value = '')));
+    /* typed without key events, as soft keyboards do */
+    field.addEventListener('beforeinput', e => {
+      const key = { deleteContentBackward: 259, deleteContentForward: 261, insertLineBreak: 257 }[e.inputType];
+
+      if(e.inputType == 'insertText' && !e.isComposing) this.#type(e.data ?? '');
+      else if(key) (this.handleKey?.(key, 0, PRESS, 0), this.handleKey?.(key, 0, RELEASE, 0));
+      else return;
+      e.preventDefault();
+    });
+    field.focus({ preventScroll: true });
+    window.addEventListener('focus', () => field.focus({ preventScroll: true }));
+  }
+
+  /* touch: tap clicks, drag scrolls (on a splitter: drags it), long press is the right button */
+  #listenTouch(canvas, position) {
+    const STEP = 48; /* pixels per wheel notch */
+    let start = null,
+      last = null,
+      mode = null, /* 'tap' | 'scroll' | 'drag' | 'menu' */
+      timer = null;
+
+    const at = e => position(e.changedTouches[0]);
+    const click = button => (this.handleMouseButton?.(button, PRESS), this.handleMouseButton?.(button, RELEASE));
+
+    canvas.addEventListener(
+      'touchstart',
+      e => {
+        e.preventDefault();
+        start = last = at(e);
+        mode = 'tap';
+        this.handleCursorPos?.(...start);
+        clearTimeout(timer);
+        timer = setTimeout(() => mode == 'tap' && ((mode = 'menu'), click(1)), 500);
+      },
+      { passive: false },
+    );
+
+    canvas.addEventListener(
+      'touchmove',
+      e => {
+        e.preventDefault();
+        const pos = at(e);
+
+        if(mode == 'tap' && Math.hypot(pos[0] - start[0], pos[1] - start[1]) > 10) {
+          mode = /resize/.test(canvas.style.cursor) ? 'drag' : 'scroll';
+          if(mode == 'drag') this.handleMouseButton?.(0, PRESS);
+        }
+        if(mode == 'drag') this.handleCursorPos?.(...pos);
+        else if(mode == 'scroll') {
+          const steps = [0, 1].map(i => Math.trunc((pos[i] - last[i]) / STEP));
+          if(steps[0] || steps[1]) {
+            this.handleScroll?.(Math.sign(steps[0]), Math.sign(steps[1]));
+            last = last.map((v, i) => v + steps[i] * STEP);
+          }
+        }
+      },
+      { passive: false },
+    );
+
+    canvas.addEventListener('touchend', e => {
+      e.preventDefault();
+      clearTimeout(timer);
+      if(mode == 'tap') {
+        click(0);
+        /* the soft keyboard comes up for edit lines and the list filters only */
+        if(host.app && (host.app.typing || host.app.focusedInput?.prompt !== undefined)) this.#field.focus({ preventScroll: true });
+        else this.#field.blur();
+      } else if(mode == 'drag') this.handleMouseButton?.(0, RELEASE);
+      mode = null;
+    });
+  }
+
+  setClipboardString(text) {
+    /* the clipboard API needs a secure context: not there over plain HTTP from another host */
+    const select = () => {
+      this.#field.value = text;
+      this.#field.select();
+      document.execCommand('copy');
+      this.#field.value = '';
+    };
+
+    if(navigator.clipboard) navigator.clipboard.writeText(text).catch(select);
+    else select();
   }
 
   get size() {

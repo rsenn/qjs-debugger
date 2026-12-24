@@ -128,11 +128,15 @@ export class Debugger {
   currentFrame = 0;
   busy = false;
   lastRepeat = null;
+  definitions = new Map(); /* user command name -> its lines ('define') */
+  #defining = null; /* { name, body } of an open definition */
+  #depth = 0; /* commands running inside one another */
+  #quit = false;
 
   listFile = null;
   listNext = null;
 
-  watches = []; /* { num, expr, last } — software watchpoints, checked by stepping */
+  watches = []; /* { num, expr, last } checked by stepping; with dataId (watch -l) by the engine */
   completion = true; /* refresh the identifier cache at every stop (tab completion; off for batch/library) */
   collectState = false; /* fill the 'stopped' record with stack + locals (json mode, library) */
   lastError = null; /* message of the failed command, set by #fail(); null when it succeeded */
@@ -227,6 +231,7 @@ export class Debugger {
     l: 'list',
     i: 'info',
     d: 'delete',
+    de: 'delete',
     q: 'quit',
     u: 'up',
   };
@@ -241,7 +246,7 @@ export class Debugger {
     trace: ['cmdTrace', 'trace LOCATION [if EXPR] [-- TEXT] -- print TEXT ({expr} is replaced by its value) at LOCATION and keep running', false],
     tbreak: ['cmdTbreak', 'tbreak LOCATION [if EXPR] -- set a one-shot breakpoint', false],
     condition: ['cmdCondition', 'condition NUM [EXPR] -- stop at breakpoint NUM only when EXPR is true; without EXPR make it unconditional', false],
-    watch: ['cmdWatch', 'watch EXPR -- stop when EXPR changes (software watchpoint: checked after every statement)', false],
+    watch: ['cmdWatch', 'watch [-l] EXPR -- stop when EXPR changes, checked after every statement; -l OBJ.PROP: the engine watches that property of that object, exactly and without stepping', false],
     delete: ['cmdDelete', 'delete [NUM...] -- delete breakpoints and watchpoints (d)', false],
     catch: ['cmdCatch', 'catch [throw|off] -- stop on exceptions', false],
     continue: ['cmdContinue', 'continue -- resume execution (c)', true],
@@ -266,6 +271,9 @@ export class Debugger {
     interrupt: ['cmdInterrupt', 'interrupt -- pause the running program', false],
     kill: ['cmdKill', 'kill -- kill the debugged program', false],
     quit: ['cmdQuit', 'quit [CODE] -- exit the debugger (q)', false],
+    return: ['cmdReturn', 'return [EXPR] -- return EXPR from the current function now, without running the rest of it', false],
+    source: ['cmdSource', 'source FILE -- run the debugger commands in FILE', false],
+    define: ['cmdDefine', 'define NAME -- collect commands up to "end"; NAME then runs them ($arg0.. $argc: its arguments)', false],
     help: ['cmdHelp', 'help -- this list', false],
   };
 
@@ -273,6 +281,7 @@ export class Debugger {
     const { aliases, commands } = Debugger;
     if(aliases[word]) return aliases[word];
     if(commands[word]) return word;
+    if(this.definitions.has(word)) return word;
     const matches = Object.keys(commands).filter(name => name.startsWith(word));
     if(matches.length == 1) return matches[0];
     if(matches.length > 1) throw new Error(`Ambiguous command "${word}": ${matches.join(', ')}.`);
@@ -280,13 +289,17 @@ export class Debugger {
   }
 
   /**
-   * Tab completion (REPL getCompletions contract: { tab, pos, ctx }).
-   * print/display: debuggee identifiers (cached at every stop);
-   * break: source file names and function names.
+   * Tab completion (REPL getCompletions contract: { tab, pos, ctx }): command
+   * names, then per command their subcommands, debuggee identifiers (cached
+   * at every stop) or source file and function names.
    */
   getCompletions(line, cursorPos) {
     const empty = { tab: [], pos: 0, ctx: {} };
     const before = line.slice(0, cursorPos);
+    const words = (list, typed) => ({ tab: list.filter(w => w.startsWith(typed)).sort(), pos: typed.length, ctx: {} });
+    const first = before.match(/^\s*([\w-]*)$/);
+    if(first) return words([...Object.keys(Debugger.commands), ...this.definitions.keys()], first[1]);
+
     const m = before.match(/^\s*(\S+)\s+(.*)$/s);
     if(!m) return empty;
 
@@ -296,16 +309,28 @@ export class Debugger {
       name = this.resolveCommand(word);
     } catch(e) {}
 
-    if(name == 'print' || name == 'display') {
+    const sub = Debugger.subcommands[name];
+    if(sub && !/\s/.test(rest)) return words(sub, rest);
+    if(name == 'help') return words(Object.keys(Debugger.commands), rest);
+
+    if(Debugger.expressionCommands.has(name) || (name == 'set' && /^var\s/.test(rest)) || (name == 'condition' && /^\d+\s/.test(rest)) || /\sif\s/.test(rest)) {
       const im = rest.match(/([A-Za-z_$][\w$]*)$/);
-      if(!im) return empty;
-      return { tab: this.identifiers.filter(id => id.startsWith(im[1])).sort(), pos: im[1].length, ctx: {} };
+      return im ? words(this.identifiers, im[1]) : empty;
     }
 
-    if(name == 'break') return { tab: this.#locationCandidates().filter(c => c.startsWith(rest)).sort(), pos: rest.length, ctx: {} };
+    if(Debugger.locationCommands.has(name)) return words(this.#locationCandidates(), rest);
 
     return empty;
   }
+
+  /* what Tab offers after a command */
+  static subcommands = {
+    info: ['breakpoints', 'locals', 'frame', 'stack', 'display', 'source', 'program', 'args', 'watchpoints'],
+    set: ['args', 'var'],
+    catch: ['throw', 'off'],
+  };
+  static expressionCommands = new Set(['print', 'eval', 'call', 'display', 'watch', 'return']);
+  static locationCommands = new Set(['break', 'tbreak', 'trace', 'advance', 'until', 'list']);
 
   #locationCandidates() {
     const candidates = new Set();
@@ -327,6 +352,8 @@ export class Debugger {
   }
 
   async execute(line) {
+    if(this.#defining) return this.#defineLine(line);
+
     const [, word, rest = ''] = line.match(/^(\S+)(?:\s+(.*))?$/s);
     this.lastError = null;
     let name;
@@ -346,24 +373,90 @@ export class Debugger {
       return;
     }
 
-    const [method, , repeatable] = Debugger.commands[name];
-    this.lastRepeat = repeatable ? line : null;
+    const user = this.definitions.get(name);
+    const [method, , repeatable] = user ? [] : Debugger.commands[name];
 
     this.busy = true;
+    this.#depth++;
     let data;
     try {
-      data = await this[method](rest.trim());
+      data = await (user ? this.#runUser(user, rest.trim()) : this[method](rest.trim()));
     } catch(err) {
       this.lastError = `${err?.message ?? err}`;
       this.report({ type: 'result', command: name, ok: false, error: this.lastError });
       throw err;
     } finally {
-      this.busy = false;
+      this.busy = --this.#depth > 0;
+      /* set last: a script's own commands must not become the one to repeat */
+      this.lastRepeat = repeatable ? line : null;
     }
 
     /* every command ends with exactly one 'result' record */
     if(this.lastError !== null) this.report({ type: 'result', command: name, ok: false, error: this.lastError });
     else this.report({ type: 'result', command: name, ok: true, ...data, type: 'result' });
+  }
+
+  /* ---------------- command files and user commands ---------------- */
+
+  /** Run `lines` as commands, up to the first that fails or a 'quit'; `where` names them in the error */
+  async #runLines(lines, where) {
+    if(this.#depth > 16) return this.#fail(`Command nesting too deep in ${where}.`);
+    this.#quit = false;
+
+    for(let line of lines) {
+      line = line.trim();
+      if(line == '' || line[0] == '#') continue;
+
+      await this.execute(line);
+      if(this.lastError !== null || this.#quit) break;
+    }
+
+    if(this.#defining && this.lastError === null) this.#fail(`Missing "end" in ${where}.`);
+    if(this.lastError !== null) this.#defining = null;
+  }
+
+  async cmdSource(arg) {
+    if(!arg) return this.#fail('source needs a file name.');
+
+    let text;
+    try {
+      text = readFileSync(arg, 'utf-8');
+    } catch(e) {
+      return this.#fail(`${arg}: cannot open command file`);
+    }
+
+    await this.#runLines(text.split('\n'), arg);
+    return { file: arg };
+  }
+
+  cmdDefine(arg) {
+    if(!/^[A-Za-z_][\w-]*$/.test(arg)) return this.#fail('define needs a name.');
+    if(Debugger.commands[arg] || Debugger.aliases[arg]) return this.#fail(`"${arg}" is a built-in command.`);
+
+    this.#defining = { name: arg, body: [] };
+    this.print(`Type commands for definition of "${arg}", one per line, ending with "end".`);
+    return { name: arg };
+  }
+
+  /* a line typed while a definition is open: not a command yet */
+  #defineLine(line) {
+    this.lastError = null;
+    this.lastRepeat = null;
+
+    if(line.trim() == 'end') {
+      this.definitions.set(this.#defining.name, this.#defining.body);
+      this.#defining = null;
+    } else if(line.trim()) this.#defining.body.push(line.trim());
+
+    /* a client waits for one 'result' per line it sends */
+    this.report({ type: 'result', command: 'define', ok: true });
+  }
+
+  async #runUser(body, args) {
+    const argv = args ? args.split(/\s+/) : [];
+    const expand = line => line.replace(/\$arg(\d)/g, (m, i) => argv[i] ?? m).replace(/\$argc\b/g, argv.length);
+
+    await this.#runLines(body.map(expand), 'the definition');
   }
 
   /** Print an error message (as the REPL always did) and mark the running command as failed. */
@@ -496,6 +589,9 @@ export class Debugger {
     else this.print(`[Inferior (process ${pid}) exited normally]`);
 
     this.exitCode = this.child.external ? null : code;
+    /* an engine watch belongs to an object of the process that is gone */
+    for(const w of this.watches.filter(w => w.dataId)) this.print(`Watchpoint ${w.num}: ${w.expr} deleted, its object is gone.`);
+    this.watches = this.watches.filter(w => !w.dataId);
     this.connection?.close();
     this.child = this.connection = this.session = null;
     this.stack = [];
@@ -601,10 +697,34 @@ export class Debugger {
     }
   }
 
+  /* the engine watchpoint behind a 'data breakpoint' stop; null when it is none of ours */
+  async #dataWatchHit(hits) {
+    const own = this.watches.filter(w => w.dataId);
+
+    if(hits) {
+      for(const h of hits) {
+        const w = own.find(w => w.dataId == h.dataId);
+        if(w) return { num: w.num, expr: w.expr, old: `${h.old}`, new: (w.last = `${h.new}`) };
+      }
+      return null;
+    }
+
+    /* an engine without 'hits' in the event: read the values again. One that is
+       out of scope here cannot be seen to differ, a single watch needs no look */
+    for(const w of own) {
+      const now = await this.#watchValue(w),
+        old = w.last;
+      w.last = now;
+      if(now !== old || own.length == 1) return { num: w.num, expr: w.expr, old, new: now };
+    }
+    return null;
+  }
+
   /** the first software watchpoint whose value changed since the last stop, updated in place */
   async #changedWatch() {
     let hit = null;
     for(const w of this.watches) {
+      if(w.dataId) continue;
       const now = await this.#watchValue(w);
       if(w.last === undefined) w.last = now;
       else if(now !== w.last && !hit) hit = { num: w.num, expr: w.expr, old: w.last, new: now };
@@ -619,17 +739,25 @@ export class Debugger {
    * exist, steps statement by statement (`next`) instead of continuing. Returns { ev, watch } or
    * null when the program ended.
    */
-  async #nextStop(command) {
+  async #nextStop(command, arrived = null) {
     const stepping = command != 'continue';
 
     for(;;) {
-      const watching = this.watches.length > 0;
-      const ev = await this.#resumeOnce(watching && !stepping ? 'next' : command);
+      /* engine watches report by themselves, the others are checked after every statement */
+      const watching = this.watches.some(w => !w.dataId);
+      /* `arrived`: a stop that another request led to, judged like any other */
+      const ev = arrived ?? (await this.#resumeOnce(watching && !stepping ? 'next' : command));
+      arrived = null;
       if(!ev) return null;
 
       this.stack = await this.session.stackTrace();
       this.currentFrame = 0;
       const f = this.stack[0];
+
+      if(ev.reason == 'data breakpoint') {
+        const watch = await this.#dataWatchHit(ev.hits);
+        if(watch) return { ev: { ...ev, reason: 'watchpoint' }, watch };
+      }
 
       if(watching) {
         const watch = await this.#changedWatch();
@@ -1082,6 +1210,9 @@ export class Debugger {
   }
 
   cmdWatch(arg) {
+    const location = arg.match(/^(?:-l|-location)\s+(.*)$/s);
+    if(location) return this.#watchLocation(location[1].trim());
+
     if(!arg) {
       this.#fail('Argument required (expression to watch).');
       return;
@@ -1094,6 +1225,78 @@ export class Debugger {
     /* take the initial value now when stopped, else at the first stop */
     if(this.session && this.stack.length) return this.#watchValue(w).then(v => ((w.last = v), { watchpoint: { num: w.num, expr: w.expr, value: v } }));
     return { watchpoint: { num: w.num, expr: w.expr } };
+  }
+
+  /* a request that an engine without the feature never answers */
+  async #optionalRequest(command, args) {
+    try {
+      return (await this.session.request(command, args, 3000)).body ?? {};
+    } catch(e) {
+      if(/timed out/.test(e.message)) return null;
+      throw e;
+    }
+  }
+
+  async #sendDataWatches() {
+    if(this.session) await this.#optionalRequest('setDataBreakpoints', { breakpoints: this.watches.filter(w => w.dataId).map(w => ({ dataId: w.dataId })) });
+  }
+
+  /* watch -l: have the engine watch one property of one object (gdb's watch of a location) */
+  async #watchLocation(expr) {
+    if(!this.#requireStopped()) return;
+
+    const m = expr.match(/^(.*?)(?:\.([A-Za-z_$][\w$]*)|\[\s*(?:(\d+)|'([^']*)'|"([^"]*)")\s*\])$/s);
+    const [object, name] = m ? [m[1], m[2] ?? m[3] ?? m[4] ?? m[5]] : [null, expr];
+    if(!/^[\s\S]+$/.test(name) || (object === null && !/^[A-Za-z_$][\w$]*$/.test(expr))) return this.#fail('watch -l needs OBJ.PROP, OBJ[KEY] or a property of the global object.');
+
+    let variablesReference = 0; /* the global scope */
+    if(object !== null) {
+      const frame = this.stack[this.currentFrame]?.id ?? 0;
+      variablesReference = (await this.session.evaluate(object, frame))?.variablesReference;
+      if(!variablesReference) return this.#fail(`${object} is not an object.`);
+    }
+
+    const info = await this.#optionalRequest('dataBreakpointInfo', { variablesReference, name });
+    if(!info) return this.#fail('This engine has no data watchpoints; use watch without -l.');
+    if(info.dataId == null) return this.#fail(`Cannot watch ${expr}: ${info.description}.`);
+
+    const w = { num: this.nextBpNum++, expr, dataId: info.dataId, last: undefined };
+    w.last = await this.#watchValue(w);
+    this.watches.push(w);
+    await this.#sendDataWatches();
+    this.print(`Watchpoint ${w.num}: -location ${expr}`);
+    return { watchpoint: { num: w.num, expr, value: w.last, location: true } };
+  }
+
+  /**
+   * return: leave the innermost frame with EXPR (undefined without one). The
+   * rest of the function does not run, finally blocks included; the program
+   * stops in the caller.
+   */
+  async cmdReturn(arg) {
+    if(!this.#requireStopped()) return;
+    if(this.currentFrame != 0) return this.#fail('return only leaves the innermost frame: "frame 0" first.');
+
+    this.onEvent?.('running');
+    const stopped = this.session.waitEvent('stopped');
+    let body;
+    try {
+      body = await this.#optionalRequest('forceReturn', arg ? { expression: arg } : {});
+    } catch(e) {
+      this.onEvent?.('stopped');
+      throw e;
+    }
+
+    if(!body || body.error) {
+      this.onEvent?.('stopped');
+      return this.#fail(body ? `${body.error}.` : 'This engine cannot force a return.');
+    }
+
+    const ev = await Promise.race([stopped, this.#closed]);
+    if(ev?.closed) return this.#outcome(this.#terminated());
+
+    const stop = await this.#nextStop('stepOut', ev);
+    return this.#outcome(stop ? await this.#onStopped(stop.ev, stop.watch) : this.#terminated());
   }
 
   /** Add or remove a breakpoint, or with `trace` a tracepoint, at file:line (GUI gutter click); any kind there is removed. */
@@ -1129,6 +1332,7 @@ export class Debugger {
     const nums = arg ? arg.split(/[\s,]+/).map(Number) : null;
     const gone = this.watches.filter(w => !nums || nums.includes(w.num));
     this.watches = this.watches.filter(w => !gone.includes(w));
+    if(gone.some(w => w.dataId)) this.#sendDataWatches().catch(() => {});
 
     return { deleted: [...doomed, ...gone].map(b => b.num) };
   }
@@ -1577,6 +1781,7 @@ export class Debugger {
 
   cmdQuit(arg) {
     const code = arg ? +arg : undefined;
+    this.#quit = true;
     if(this.child) this.cmdKill();
     if(this.onQuit) this.onQuit(code);
     else exit(code ?? 0);
@@ -1585,6 +1790,7 @@ export class Debugger {
 
   cmdHelp() {
     for(const [name, [, help]] of Object.entries(Debugger.commands)) this.print(help ?? name);
+    if(this.definitions.size) this.print(`User-defined: ${[...this.definitions.keys()].join(', ')}`);
     this.print('\nEmpty line repeats the last stepping command. JS directives: prefix with "\\".');
     return { commands: Object.keys(Debugger.commands) };
   }

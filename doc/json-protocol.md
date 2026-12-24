@@ -99,6 +99,10 @@ A failed command gives `{"type":"result","command":"print","ok":false,"error":"T
 | `until [LOC]` | run to LOC; without it, `next` until the line is past the current one (leaves loops) |
 | `eval EXPR` | print the bare value (no `$N`) |
 | `call EXPR` | evaluate, e.g. a function call; result printed unless undefined |
+| `return [EXPR]` | leave the innermost frame with EXPR, stop in the caller (quickjs patch 017) |
+| `watch -l OBJ.PROP` | data watchpoint of the engine: that property of that object, no stepping; deleted when the process ends |
+| `source FILE` | run the commands of FILE; each has its own `result`, `source` has one more, failed if one of them did |
+| `define NAME` | collect lines up to `end`; `NAME ARG...` runs them (`$arg0`.., `$argc`) |
 | `set var NAME = EXPR` | assign in the selected frame (also: `print NAME = EXPR`) |
 | `echo TEXT` | print TEXT, `\n` and `\t` escapes |
 | `info source`, `info program` | current file and program state, exit status |

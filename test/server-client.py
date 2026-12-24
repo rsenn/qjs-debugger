@@ -69,8 +69,10 @@ async def main():
 
         async with ws:
             check('connect', True)
-            # the engine may already be parked at its entry stop; either way
-            # setting breakpoints and continuing is valid from there
+            # the entry stop: live, or replayed when the engine got there first
+            entry = await event(ws, 'StoppedEvent')
+            check('entry stop', entry.get('type') == 'StoppedEvent', entry)
+
             await ws.send(json.dumps({'type': 'breakpoints', 'breakpoints': {'path': program, 'breakpoints': [{'line': 3}]}}))
             await request(ws, 'continue')
             stop = await event(ws, 'StoppedEvent')
@@ -81,6 +83,12 @@ async def main():
 
             ev = (await request(ws, 'evaluate', {'expression': 'a + b', 'frameId': 0}))['body']
             check('evaluate a + b', ev.get('result') == '60', ev)
+
+            late = await websockets.connect(f'ws://127.0.0.1:{port}/', subprotocols=['debugger'])
+            async with late:
+                backlog.clear()
+                replay = await event(late, 'StoppedEvent', 5)
+                check('late client gets the current stop', replay.get('reason') == 'breakpoint', replay)
 
             await request(ws, 'continue')
             await event(ws, 'terminated')

@@ -33,6 +33,7 @@ async function main() {
   app.initWindow();
   app.start();
   dbg.attach(app);
+  host.changed = () => app.refreshFiles();
   message.remove();
   host.app = app; /* for the console of the browser, and tests */
 }

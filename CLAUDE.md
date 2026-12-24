@@ -50,7 +50,7 @@ Small modules with strict layering; every class talks to its neighbors through a
 - `debugger.js` — the headless `Debugger` model, the gdb-style command interpreter and the library API (`launch`/`break`/`continue`/`eval`/`on`); installed as `import 'qjs-debugger'` too. The biggest file and the one most other pieces depend on. Commands print text and return a result payload; `execute()` turns that into a `result` record (see `doc/json-protocol.md`).
 - `qjs-debugger.js` — the CLI: argument parsing, REPL mode, batch mode (`--batch`/`--plain`/`--json`), server and dap modes.
 - `vscode-dap.js` — DAP adapter (`-m dap`) wrapping the same `Debugger`/`EngineConnection` for VS Code.
-- `gui/` — immediate-mode MVC panes on nanovg/glfw (`-m gui`); see `gui/PLAN.md` for the full design and the event-loop constraint below. `imgui/` is an unrelated/unused prior attempt — don't touch it for GUI work.
+- `gui/` — immediate-mode MVC panes on nanovg/glfw (`-m gui`); see `gui/PLAN.md` for the full design and the event-loop constraint below.
 - `server-adapter.js`, `connector-lws.js`, `connector-qjsnet.js`, `client.js` — N-clients-to-1-engine fan-out and WebSocket connectors for `-m server`, plus the browser clients: `web/` (the default) runs the panes of `gui/` in the browser on a `RemoteDebugger` and stand-ins for `glfw`, `fs`, `path`, `repl`, so a change in `gui/` changes both and `gui/` must only use what those stand-ins provide; `examples/browser/` (DOM) is served at `/classic/`.
 
 The three load-bearing contracts (read this before changing any of the above):

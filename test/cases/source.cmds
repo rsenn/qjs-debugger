@@ -1,0 +1,5 @@
+define hop
+  break f.js:3
+  run
+  print $arg0 + $argc
+end

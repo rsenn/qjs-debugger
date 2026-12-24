@@ -9,12 +9,16 @@
 import { colors, FONT_SIZE, metrics, syntax } from './theme.js';
 import { fillRect, roundRect, text } from './widgets.js';
 
+const HISTORY_MAX = 1000; /* the REPL's limit */
+
 export class CommandLine {
   text = '';
   cursor = 0;
   #history = [];
   #hIndex = 0;
   #saved = '';
+  #killed = '';
+  onHistory = null; /* (line) => {} — for a history kept across sessions */
 
   /** Reusable input: the console prompt by default, custom submit/complete for other panes. */
   constructor({ prompt = '(qjs-dbg) ', onSubmit, complete, boxed = false, placeholder = '' } = {}) {
@@ -34,6 +38,52 @@ export class CommandLine {
     this.#set(this.text.slice(0, this.cursor) + str + this.text.slice(this.cursor), this.cursor + str.length);
   }
 
+  setHistory(lines) {
+    this.#history = lines.slice(-HISTORY_MAX);
+    this.#hIndex = this.#history.length;
+  }
+
+  /* step to history entry `i`; the unfinished line is kept below the last one */
+  #recall(i, cursor) {
+    if(this.#hIndex == this.#history.length) this.#saved = this.text;
+    this.#hIndex = i;
+    this.#set(i == this.#history.length ? this.#saved : this.#history[i], cursor);
+  }
+
+  /* the next entry in direction `dir` that begins with what is left of the cursor */
+  #search(dir) {
+    const prefix = this.text.slice(0, this.cursor);
+
+    for(let i = this.#hIndex + dir; i >= 0 && i < this.#history.length; i += dir) if(this.#history[i].startsWith(prefix)) return this.#recall(i, this.cursor);
+  }
+
+  /* the column a word step from the cursor ends on */
+  #word(dir) {
+    const [part, re] = dir < 0 ? [this.text.slice(0, this.cursor), /[\w$]*[^\w$]*$/] : [this.text.slice(this.cursor), /^[^\w$]*[\w$]*/];
+    return this.cursor + dir * part.match(re)[0].length;
+  }
+
+  #kill(from, to) {
+    this.#killed = this.text.slice(from, to);
+    this.#set(this.text.slice(0, from) + this.text.slice(to), from);
+  }
+
+  /* the terminal REPL's control keys; glfw sends no character for these */
+  #control(key) {
+    const { KEYS } = CommandLine;
+    const plain = { A: KEYS.HOME, E: KEYS.END, B: KEYS.LEFT, F: KEYS.RIGHT, D: KEYS.DELETE, H: KEYS.BACKSPACE, P: KEYS.UP, N: KEYS.DOWN }[String.fromCharCode(key)];
+
+    if(plain) return plain;
+    if(key == KEYS.LEFT) this.cursor = this.#word(-1);
+    else if(key == KEYS.RIGHT) this.cursor = this.#word(1);
+    else if(key == 75 /* K */) this.#kill(this.cursor, this.text.length);
+    else if(key == 85 /* U */) this.#kill(0, this.text.length);
+    else if(key == 87 /* W */) this.#kill(this.#word(-1), this.cursor);
+    else if(key == 89 /* Y */) this.insert(this.#killed);
+    else return key;
+    return null;
+  }
+
   handleChar(codepoint) {
     const ch = String.fromCodePoint(codepoint);
     if(ch >= ' ') this.insert(ch);
@@ -43,12 +93,23 @@ export class CommandLine {
   handleKey(app, key) {
     const { KEYS } = CommandLine;
 
+    /* native only: the browser keeps Ctrl+V and sends the text as typed */
+    if(app.ctrlPressed && key == 86 /* V */) {
+      for(const ch of app.window.getClipboardString?.() ?? '') this.handleChar(ch == '\n' ? 32 : ch.codePointAt(0));
+      return true;
+    }
+
+    if(app.ctrlPressed && (key = this.#control(key)) === null) return true;
+
     switch (key) {
       case KEYS.ENTER: {
         const line = this.text;
         if(line.trim()) {
-          this.#history.push(line);
-          if(this.#history.length > 200) this.#history.shift();
+          if(line != this.#history[this.#history.length - 1]) {
+            this.#history.push(line);
+            this.onHistory?.(line);
+          }
+          if(this.#history.length > HISTORY_MAX) this.#history.shift();
         }
         this.#hIndex = this.#history.length;
         this.#set('');
@@ -81,17 +142,19 @@ export class CommandLine {
         return true;
 
       case KEYS.UP:
-        if(this.#hIndex > 0) {
-          if(this.#hIndex == this.#history.length) this.#saved = this.text;
-          this.#set(this.#history[--this.#hIndex]);
-        }
+        if(this.#hIndex > 0) this.#recall(this.#hIndex - 1);
         return true;
 
       case KEYS.DOWN:
-        if(this.#hIndex < this.#history.length) {
-          this.#hIndex++;
-          this.#set(this.#hIndex == this.#history.length ? this.#saved : this.#history[this.#hIndex]);
-        }
+        if(this.#hIndex < this.#history.length) this.#recall(this.#hIndex + 1);
+        return true;
+
+      case KEYS.PAGE_UP:
+        this.#search(-1);
+        return true;
+
+      case KEYS.PAGE_DOWN:
+        this.#search(1);
         return true;
 
       case KEYS.TAB: {
@@ -154,4 +217,4 @@ export class CommandLine {
 }
 
 /* glfw key codes (the module exports them; kept local to avoid the import churn) */
-CommandLine.KEYS = { ENTER: 257, TAB: 258, BACKSPACE: 259, DELETE: 261, RIGHT: 262, LEFT: 263, DOWN: 264, UP: 265, HOME: 268, END: 269 };
+CommandLine.KEYS = { ENTER: 257, TAB: 258, BACKSPACE: 259, DELETE: 261, RIGHT: 262, LEFT: 263, DOWN: 264, UP: 265, PAGE_UP: 266, PAGE_DOWN: 267, HOME: 268, END: 269 };

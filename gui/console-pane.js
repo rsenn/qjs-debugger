@@ -60,6 +60,19 @@ export class ConsolePane {
     this.#scroll = Math.max(0, this.#lastTotal - this.#lastRows - o);
   }
 
+  /** all of the scrollback */
+  get text() {
+    return (this.#partial ? [...this.#lines, this.#partial] : this.#lines).join('\n');
+  }
+
+  /** the line drawn at height `y`, or undefined */
+  lineAt(rect, y) {
+    const i = Math.floor((y - rect.y - metrics.pad) / metrics.rowH);
+    const { offset, total } = this.scrollInfo;
+
+    return i >= 0 && offset + i < total ? this.text.split('\n')[offset + i] : undefined;
+  }
+
   draw(vg, rect) {
     const { rowH, pad } = metrics;
     const rows = Math.max(1, Math.floor((rect.h - pad) / rowH));

@@ -111,7 +111,11 @@ A typical REPL session:
     Breakpoint 1, increment () at test.js:11
 
 Scripts and tools do not need a terminal: `--batch`/`--json` run a command
-file or stdin and print plain text or JSON records, and `import { Debugger }
+file or stdin and print plain text or JSON records (in any mode `return [EXPR]`
+leaves the current function at once (quickjs patch 017), `watch -l OBJ.PROP`
+has the engine watch that property without single-stepping, `source
+FILE` runs a command file and `define NAME` … `end` makes a command out of
+several, with `$arg0`.. and `$argc`), and `import { Debugger }
 from 'qjs-debugger'` gives the same model as a library (see
 [doc/json-protocol.md](doc/json-protocol.md)):
 
@@ -121,7 +125,9 @@ In the GUI the same engine/session is driven by clicks: the gutter
 toggles breakpoints (Shift-click: a tracepoint), the source tree on the left (Ctrl-B hides it)
 opens other sources for setting breakpoints, stack rows select frames, `+`
 rows expand objects, the watches pane adds/removes expressions, and the
-console's `(qjs-dbg)` prompt accepts every REPL command with completion.
+console's `(qjs-dbg)` prompt accepts every REPL command with completion (Tab),
+the terminal REPL's history file and its editing keys (Ctrl-A/E/K/U/W/Y/P/N,
+Ctrl-Left/Right; PageUp/Down search for lines beginning like the typed one).
 
 To attach to an engine you started yourself, arm it with the
 environment variable and let the debugger connect:
@@ -132,9 +138,12 @@ environment variable and let the debugger connect:
 (the reverse direction uses `QUICKJS_DEBUG_ADDRESS` with the debugger
 in its default listening mode).
 
-A process started without any `QUICKJS_DEBUG_*` can be attached by pid (Linux;
-repl and gui modes), if its runtime has debugger-on-signal (quickjs patch
-`010-sigusr1-ephemeral-port`):
+A process started without any `QUICKJS_DEBUG_*` can be attached by pid (repl,
+gui and server mode; in VS Code an `attach` configuration with `pid`), if its
+runtime has debugger-on-signal (quickjs patch `010-sigusr1-ephemeral-port`).
+The process has to be running code: an idle one polls the signal too rarely.
+Without `/proc` (macOS, BSD; untested there) `lsof` or `ss` find the listener
+and `--force` is needed, as the signal handler cannot be checked:
 
     qjsm-debugger attach 1234      # or: --pid 1234, --pid=1234
     qjsm-debugger --pid 1234 --signal USR2   # target runs with QUICKJS_DEBUG_SIGNAL=USR2
@@ -151,13 +160,19 @@ steps only take effect in functions entered after the attach: a frame that is
 already running keeps its non-debug dispatch.
 
 `server` mode serves a browser UI on the same port as the WebSocket and the
-engine's own TCP connection:
+engine's own TCP connection (a protocol client that connects while the
+program is stopped gets the current `StoppedEvent`):
 
     qjs-debugger -m server script.js
     # then open http://localhost:8998/ (default port)
 
 The page is the GUI: the panes of `gui/`, drawn by qjs-nanovg's WebAssembly
 build of NanoVG, with the same mouse and keyboard controls as `-m gui`. The
+Right click in the console, stack, variables, watches or source offers to
+copy (the canvas has no text selection). Dead keys and input methods work; on
+a touch screen a tap clicks, a drag scrolls (on a splitter it drags it) and a
+long press is the right button. Files are loaded in the background, so a pane
+may fill in a moment after it opens. The
 server holds the debugger; the page mirrors its state, so several pages (and
 reloads) show the same session. Run, Start and Kill are disabled there: the
 server starts the program. It needs `nanovg.js`, `nanovg-web.js` and

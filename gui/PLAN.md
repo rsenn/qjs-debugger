@@ -2,7 +2,7 @@
 
 `qjs-debugger -m gui script.js` opens a native window rendered with
 qjs-nanovg on a qjs-glfw OpenGL context. Everything lives in `gui/`;
-`imgui/` is not used or touched. Font: `~/.fonts/MiscFixedSC613.ttf`
+Font: `~/.fonts/MiscFixedSC613.ttf`
 (a fixed-cell pixel font — ideal for source text; draw at integer
 pixel positions, integer font size, no fractional scaling).
 

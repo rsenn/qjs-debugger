@@ -48,6 +48,7 @@ const GLYPHS = {
 
 export class TreePane {
   #children = new Map(); /* dir -> [{ name, path, dir }] */
+  #expanding = new Set(); /* directories an expansion waits for */
   #scroll = 0;
   #lastRows = 1;
   #total = 0;
@@ -94,11 +95,22 @@ export class TreePane {
         })
         .filter(e => this.showIgnored || !this.#ignored(relative(this.root, e.path), e.dir));
     } catch(e) {
+      if(e.pending) return []; /* not cached: refresh() comes when it is there */
       list = [];
     }
 
     this.#children.set(dir, list);
     return list;
+  }
+
+  /** forget the listings: they are read again at the next draw */
+  refresh() {
+    this.#children.clear();
+    this.#filtered = null;
+
+    const waiting = [...this.#expanding];
+    this.#expanding.clear();
+    for(const dir of waiting) this.expandBranch(dir);
   }
 
   /** The files of the 'imports' view; the names are the ones the engine knows. */
@@ -193,6 +205,7 @@ export class TreePane {
     const walk = d => {
       this.expanded.add(d);
       for(const e of this.#list(d)) if(--budget > 0 && e.dir) walk(e.path);
+      if(!this.#children.has(d)) this.#expanding.add(d); /* not listed yet */
     };
     walk(dir);
   }
@@ -213,6 +226,7 @@ export class TreePane {
     }
 
     this.expanded = new Set([this.root]);
+    this.#expanding.clear();
     this.#scroll = 0;
   }
 

@@ -27,6 +27,7 @@ export class SearchPane {
   selected = 0;
   #top = 0;
   #rows = 1;
+  #pending = false; /* a file was not there yet */
   #last = null; /* the query the results belong to */
   #before = null; /* focused input to restore on close */
   content = null;
@@ -50,12 +51,14 @@ export class SearchPane {
     const smart = query == query.toLowerCase();
     const results = [];
     const files = app.dbg.sourceFiles();
+    this.#pending = false;
 
     for(const file of files) {
       let content;
       try {
         content = readFileSync(file, 'utf-8');
       } catch(e) {
+        if(e.pending) this.#pending = true;
         continue;
       }
 
@@ -70,6 +73,15 @@ export class SearchPane {
     this.#top = 0;
     this.#last = query;
     this.query = query;
+  }
+
+  /** search again when a file of the last search has arrived */
+  refresh(app) {
+    if(!this.open || !this.#pending) return;
+
+    const { selected } = this;
+    this.search(app, this.#last);
+    this.#select(selected);
   }
 
   /** open the selected match in the source pane */

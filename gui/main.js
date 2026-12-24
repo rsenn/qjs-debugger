@@ -27,7 +27,7 @@ import { SearchPane } from './search-pane.js';
 import { SourcePane } from './source-pane.js';
 import { StackPane } from './stack-pane.js';
 import { OutlinePane } from './outline-pane.js';
-import { loadSettings, saveSettings } from './settings.js';
+import { appendHistory, loadHistory, loadSettings, saveSettings } from './settings.js';
 import { TreePane } from './tree-pane.js';
 import { TypeFilter } from './type-filter.js';
 import { VarsPane } from './vars-pane.js';
@@ -42,6 +42,7 @@ const MB_LEFT = 0;
 const MB_RIGHT = 1;
 const MOD_SHIFT = 1;
 const MOD_CONTROL = 2;
+const MOD_ALT = 4;
 
 const FRAME_MS = 33;
 const SCROLL_LINES = 3;
@@ -105,6 +106,8 @@ export class GuiApp {
     this.treeType = new TypeFilter(this.tree, row => this.pickTreeRow(row));
     this.outlineType = new TypeFilter(this.outline, symbol => this.pickSymbol(symbol));
     this.cmdline = new CommandLine({ boxed: true, placeholder: 'gdb command: break, next, bt, print … (help)' });
+    this.cmdline.setHistory(loadHistory());
+    this.cmdline.onHistory = appendHistory;
     this.evalLog = new ConsolePane();
     this.evalInput = new CommandLine({
       prompt: '> ',
@@ -231,6 +234,13 @@ export class GuiApp {
   }
 
   #beforeList = null;
+
+  /** files changed under the panes (the web UI's arrive later) */
+  refreshFiles() {
+    if(this.source.file) this.source.load();
+    this.tree.refresh();
+    this.search.refresh(this);
+  }
 
   /** a row of the files list was clicked or entered */
   pickTreeRow(row) {
@@ -676,6 +686,9 @@ export class GuiApp {
 
         if(action != PRESS && action != REPEAT) return;
 
+        /* a release can get lost (the browser changes tabs); AltGr is Ctrl+Alt */
+        app.ctrlPressed = !!(mods & MOD_CONTROL) && !(mods & MOD_ALT);
+
         if(key == KEY_ESCAPE && app.menu.open) app.menu.close();
         else if(key == KEY_ESCAPE && app.typing) app.focusedInput.text ? app.focusedInput.set('') : app.releaseList();
         else if(key == KEY_ESCAPE && app.focusedInput == app.tree.filterInput) app.tree.cancelFilter(app);
@@ -752,7 +765,7 @@ export class GuiApp {
     };
   }
 
-  /** right click: the file tree and the source view have context menus */
+  /** right click: context menus of the panes */
   openMenu() {
     const { x, y } = this.mouse;
     const rect = this.content.tree;
@@ -760,7 +773,7 @@ export class GuiApp {
     this.menu.close();
     if(!this.search.open && this.content.source && contains(this.content.source, x, y)) return this.#openSourceMenu(x, y);
     if(this.content.outline && contains(this.content.outline, x, y)) return this.#openOutlineMenu(x, y);
-    if(!rect || !contains(rect, x, y)) return;
+    if(!rect || !contains(rect, x, y)) return this.#openCopyMenu(x, y);
 
     const { tree } = this;
     const row = tree.rowAt(rect, x, y);
@@ -782,6 +795,51 @@ export class GuiApp {
       this.width,
       this.height,
     );
+  }
+
+  /** put `text` on the clipboard */
+  copy(text) {
+    this.window.setClipboardString(text);
+  }
+
+  /* [label, text] pairs as menu items, without the ones that have no text */
+  #copyItems(pairs) {
+    return pairs.filter(([, text]) => text !== undefined && text !== '').map(([label, text]) => ({ label, action: () => this.copy(String(text)) }));
+  }
+
+  /* the canvas has no text selection: the other panes offer what to copy */
+  #openCopyMenu(x, y) {
+    const { content, dbg } = this;
+    const inside = pane => content[pane] && contains(content[pane], x, y);
+    let items = [];
+
+    if(inside('console')) {
+      const [log] = this.consoleViews;
+      items = this.#copyItems([
+        ['Copy line', log.lineAt(content.console, y)],
+        ['Copy all', log.text],
+      ]);
+    } else if(inside('stack')) {
+      const f = dbg.stack[this.stack.rowAt(this, content.stack, x, y)];
+      const frame = (f, i) => `#${f.id ?? i}  ${f.name ?? '??'} () at ${f.filename ?? '??'}:${f.line ?? '?'}`;
+      items = this.#copyItems([
+        ['Copy frame', f && frame(f, dbg.stack.indexOf(f))],
+        ['Copy backtrace', dbg.stack.map(frame).join('\n')],
+      ]);
+    } else if(inside('vars')) {
+      const row = this.varsPane.rowAt(content.vars, x, y);
+      if(row?.kind == 'var')
+        items = this.#copyItems([
+          ['Copy value', row.value],
+          ['Copy name', row.label],
+        ]);
+    } else if(inside('watches')) {
+      const row = this.watches.rowAt(content.watches, x, y);
+      const shown = row && this.displayValues.find(d => d.num == row.num);
+      items = this.#copyItems([['Copy value', shown?.value]]);
+    }
+
+    if(items.length) this.menu.show(x, y, items, this.width, this.height);
   }
 
   /** outline row menu: breakpoints on functions */
@@ -813,6 +871,10 @@ export class GuiApp {
       { label: 'Run to here...', enabled: !dbg.busy && (!!dbg.child || !dbg.unsupported?.has('run')), action: () => this.runTo(file, line) },
       { label: word ? `Add watch '${word.expr}'` : 'Add watch...', action: () => (word ? this.addWatch(word.expr) : (this.focusedInput = this.watchInput)) },
       { label: `${set ? 'Remove' : 'Add'} breakpoint`, action: () => dbg.toggleBreakpoint(file, line) },
+      ...this.#copyItems([
+        ['Copy identifier', word?.expr],
+        ['Copy line', source.lines?.[line - 1]],
+      ]),
     ];
 
     this.menu.show(x, y, items, this.width, this.height);

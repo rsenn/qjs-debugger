@@ -1,0 +1,13 @@
+(qjs-dbg) source source.cmds
+Type commands for definition of "hop", one per line, ending with "end".
+(qjs-dbg) hop a
+Breakpoint 1 at f.js:3
+Starting program: qjsm f.js
+Breakpoint 1, f () at f.js:3
+3	  return b + 1;
+$1 = 21
+(qjs-dbg) continue
+41
+[Inferior (process N) exited normally]
+(qjs-dbg) source missing.cmds
+missing.cmds: cannot open command file

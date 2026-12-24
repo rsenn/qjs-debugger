@@ -1,10 +1,3 @@
-- imgui/: still contains debugger-client.js, imgui-debugger.js, poc.js, source-view.js,
-  target.js, transport.js, var-tree.js, wire-codec.js even though commit 53c6812 removed
-  the classes already implemented in the top-level *.js files. Per gui/PLAN.md, imgui/ is
-  "not used or touched" by the supported GUI (gui/), so it's unclear which of these
-  remaining files are still needed vs. leftover from the earlier prototype.
-- server-late-client: a WebSocket client that connects after the engine reached its entry stop never sees that
-  StoppedEvent (broadcast to nobody); it has to assume the stop and send continue/breakpoints blindly.
 - process-rejection-tracker: an unhandled promise rejection under the installed qjsm prints "TypeError: not a
   function at rejection (qjs-modules/lib/process.js)" instead of the rejection; found while debugging the
   library API, avoided there by keeping send errors handled (engine-connection.js attachSession).
@@ -13,3 +6,5 @@
 - with qjs as interpreter (the default of qjs-debugger), breakpoints, 'until' and the GUI's 'Run to here' on top-level lines of the script never stop; function bodies work, and qjsm (qjsm-debugger, -i qjsm) stops correctly. Reproduce: a loop at top level, 'break FILE:LINE' on its body, run.
 - qjs-lws: createServer() segfaults on the first request below a file mount that has 'extra_mimetypes' (seen with { '.wasm': 'application/wasm' }; not needed there, lws knows the type)
 - with qjsm the entry stop ('start', 'starti', and '-m server' for a script without main()) is in qjsm's own lib/loaders/nodeNames.js, not in the script
+- attach by pid: a process that is mostly idle (waiting in the event loop) opens its listener only after thousands of function calls or loop turns, since the engine polls the signal from its interrupt counter (quickjs js_debugger_poll_signal); the debugger gives up after 5s.
+- step/next onto a line whose conditional breakpoint (or tracepoint) does not hold runs on like continue instead of stopping there (debugger.js #nextStop sets command = continue).

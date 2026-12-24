@@ -22,9 +22,12 @@
 
 import { DebugSession } from './session.js';
 
+const RESUMING = new Set(['continue', 'next', 'stepIn', 'stepOut']);
+
 export class DebuggerServerAdapter {
   #engine = null; /* EngineConnection-like */
   #ports = new Set(); /* attached ClientPorts */
+  #stop = null; /* the StoppedEvent of the current stop, replayed to late clients */
   session = null; /* DebugSession over the engine connection */
   child = null; /* spawned interpreter, if we launched it */
 
@@ -56,19 +59,28 @@ export class DebuggerServerAdapter {
     this.detachEngine();
     this.#engine = connection;
 
-    this.session = new DebugSession(msg => connection.sendMessage(msg), {
-      timeout: this.timeout,
-    });
+    /* every way of resuming passes here, whoever asked for it */
+    const returns = new Set(); /* seqs of forceReturn requests: it resumes only when accepted */
+    const send = msg => {
+      if(RESUMING.has(msg.request?.command ?? msg.type)) this.#stop = null;
+      if(msg.request?.command == 'forceReturn') returns.add(msg.request.request_seq);
+      return connection.sendMessage(msg);
+    };
+
+    this.session = new DebugSession(send, { timeout: this.timeout });
 
     connection.onmessage = msg => {
+      if(msg.type == 'response' && returns.delete(msg.request_seq) && !msg.body?.error) this.#stop = null;
       this.session.dispatch(msg);
 
       /* fan out everything that is not a response to all clients;
          responses are routed per-request in clientMessage() */
+      if(msg.event?.type == 'StoppedEvent') this.#stop = msg;
       if(msg.type != 'response') this.broadcast(msg);
     };
 
     connection.onclose = () => {
+      this.#stop = null;
       this.session?.abort('engine connection closed');
       this.broadcast({ type: 'event', event: { type: 'terminated' } });
       this.#engine = null;
@@ -83,6 +95,7 @@ export class DebuggerServerAdapter {
     this.#engine.close?.();
     this.#engine = null;
     this.session = null;
+    this.#stop = null;
   }
 
   get connected() {
@@ -116,6 +129,8 @@ export class DebuggerServerAdapter {
 
   attachClient(port) {
     this.#ports.add(port);
+    /* a client that comes while the engine is stopped missed the event */
+    if(this.#stop && port.sendMessage(this.#stop) === false) this.#ports.delete(port);
     return () => this.detachClient(port);
   }
 

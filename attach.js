@@ -1,11 +1,13 @@
 /**
- * attach.js — attach to a running qjs/qjsm process by pid (Linux).
+ * attach.js — attach to a running qjs/qjsm process by pid.
  *
  * The target must be a build that opens a debugger listener when it gets a
  * signal (SIGUSR1 by default; QUICKJS_DEBUG_SIGNAL=USR2|HUP changes it, `none`
  * disables it). The listener is on 127.0.0.1:<port chosen by the kernel>, and
  * the process prints that port to its own stderr, which we cannot read: the
- * new LISTEN socket owned by the pid is found in /proc instead.
+ * new LISTEN socket owned by the pid is found in /proc instead. Without /proc
+ * (macOS, BSD) `lsof`, else `ss`, list the sockets; whether the process
+ * handles the signal cannot be seen there, so `force` is required.
  *
  * ```js
  * const { host, port } = await attachByPid(1234);          // signals, returns the new listener
@@ -13,11 +15,14 @@
  * ```
  */
 
-import { kill, readdir, readlink, setTimeout } from 'os';
-import { open as fopen } from 'std';
+import { kill, platform, readdir, readlink, setTimeout, SIGUSR1, SIGUSR2 } from 'os';
+import { open as fopen, popen } from 'std';
 
-/* Linux signal numbers; `os` only exports some of them */
-const SIGNALS = { HUP: 1, USR1: 10, USR2: 12 };
+/* the numbers of the system this runs on: Linux's USR1 (10) is SIGBUS on the
+   BSDs and would kill the target. (`os.platform` says 'linux' there too) */
+const SIGNALS = { HUP: 1, USR1: SIGUSR1, USR2: SIGUSR2 };
+
+const hasProc = () => procText('/proc/self/status') !== null;
 
 const POLL_MS = 50;
 const TIMEOUT_MS = 5000;
@@ -65,8 +70,51 @@ function hexAddress(hex) {
   return hex == '00000000000000000000000001000000' ? '::1' : hex.toLowerCase();
 }
 
+/* "127.0.0.1:1234", "[::1]:1234" or "*:1234" */
+function splitAddress(text) {
+  const m = text.match(/^\[?(.*?)\]?:(\d+)$/);
+  return m && { host: m[1] == '*' || m[1] == '0.0.0.0' ? '127.0.0.1' : m[1], port: +m[2] };
+}
+
+/** the sockets in the output of `lsof -nP -a -p PID -iTCP -sTCP:LISTEN -Fn` */
+export function parseLsof(text) {
+  return text
+    .split('\n')
+    .filter(line => line[0] == 'n')
+    .map(line => splitAddress(line.slice(1)))
+    .filter(Boolean);
+}
+
+/** the sockets of `pid` in the output of `ss -ltnp` */
+export function parseSs(text, pid) {
+  const owner = new RegExp(`pid=${pid},`);
+  return text
+    .split('\n')
+    .filter(line => line.startsWith('LISTEN') && owner.test(line))
+    .map(line => splitAddress(line.split(/\s+/)[3]))
+    .filter(Boolean);
+}
+
+function output(command) {
+  const f = popen(command, 'r');
+  if(!f) return null;
+  const text = f.readAsString();
+  return { text, status: f.close() };
+}
+
+/* lsof exits with 1 when there is nothing to list, so only "not found" counts */
+function toolPorts(pid) {
+  const lsof = output(`command -v lsof >/dev/null 2>&1 || exit 127; lsof -nP -a -p ${pid} -iTCP -sTCP:LISTEN -Fn 2>/dev/null`);
+  if(lsof && lsof.status >> 8 != 127 && lsof.status != 127) return parseLsof(lsof.text);
+
+  const ss = output('ss -ltnp 2>/dev/null');
+  return ss && ss.status == 0 ? parseSs(ss.text, pid) : null;
+}
+
 /** the LISTEN sockets of `pid` as [{ host, port }], from /proc/PID/net/tcp and tcp6; null if unreadable */
 export function listeningPorts(pid) {
+  if(!hasProc()) return toolPorts(pid);
+
   const inodes = socketInodes(pid);
   if(!inodes) return null;
 
@@ -102,15 +150,17 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  */
 export async function attachByPid(pid, { signal = 'USR1', force = false, timeout = TIMEOUT_MS } = {}) {
   if(!Number.isInteger(pid) || pid <= 0) throw new Error(`invalid pid '${pid}'`);
-  if(procText('/proc/self/status') === null) throw new Error('attaching by pid is only supported on Linux (needs /proc)');
+  if(platform == 'win32') throw new Error('attaching by pid needs signals: not supported on Windows');
+  const proc = hasProc();
+  if(!proc && !force) throw new Error('without /proc the signal handler of the process cannot be checked: use --force to send the signal anyway');
 
   const sig = signalNumber(signal);
   const name = Object.keys(SIGNALS).find(k => SIGNALS[k] == sig) ?? sig;
 
-  if(kill(pid, 0) != 0 && procText(`/proc/${pid}/status`) === null) throw new Error(`no process with pid ${pid}`);
+  if(kill(pid, 0) != 0 && (!proc || procText(`/proc/${pid}/status`) === null)) throw new Error(`no process with pid ${pid}`);
 
   const before = listeningPorts(pid);
-  if(!before) throw new Error(`cannot read /proc/${pid}/fd (not your process?)`);
+  if(!before) throw new Error(proc ? `cannot read /proc/${pid}/fd (not your process?)` : 'listing sockets needs lsof or ss');
 
   /* a listener from an earlier attempt that nobody accepted: the target is blocked in accept() and
      ignores further signals, so connect to that one instead of waiting for a new one */
@@ -140,4 +190,10 @@ export async function attachByPid(pid, { signal = 'USR1', force = false, timeout
     `process ${pid} opened no debugger listener within ${timeout / 1000}s after SIG${name} ` +
       `(QUICKJS_DEBUG_SIGNAL=none disables it, a debugger may already be connected, or the signal is not SIG${name})`,
   );
+}
+
+/** the working directory of the process, null when it cannot be read */
+export function processCwd(pid) {
+  const [target, err] = readlink(`/proc/${pid}/cwd`);
+  return err ? null : target;
 }

@@ -30,9 +30,11 @@ export class SourcePane {
   #top = 1; /* first visible line, 1-based */
 
   #mark = 0; /* line picked by a search, highlighted until the next show() */
+  #wanted = 0; /* line to center on once the file is there (web: it loads later) */
 
   tabs = []; /* every file shown, in the order first shown */
   #left = 0; /* first visible column */
+  #text = null; /* what #lines was made of */
   #longest = 0; /* columns of the longest line */
   #code = null; /* the lines' rect of the last draw: every hit test uses it */
   #tabRects = [];
@@ -43,12 +45,21 @@ export class SourcePane {
     if(!this.tabs.includes(file)) this.tabs.push(file);
     if(file != this.file) {
       this.file = file;
+      this.#lines = this.#runs = null;
       this.#top = 1;
       this.#left = 0;
       this.load();
     }
 
-    if(this.#lines && line) this.#top = Math.max(1, line - Math.floor(this.#visibleRows / 2));
+    this.#wanted = line;
+    this.#center();
+  }
+
+  #center() {
+    if(!this.#lines || !this.#wanted) return;
+
+    this.#top = Math.max(1, this.#wanted - Math.floor(this.#visibleRows / 2));
+    this.#wanted = 0;
   }
 
   /** the shown file's lines, or null; another array after every load() */
@@ -60,9 +71,12 @@ export class SourcePane {
   load() {
     try {
       const text = readFileSync(this.file, 'utf-8');
+      if(this.#lines && text == this.#text) return;
+      this.#text = text;
       this.#lines = text.split('\n');
       this.#runs = this.#colorize(text, this.#lines);
       this.#longest = this.#lines.reduce((n, l) => Math.max(n, l.replaceAll('\t', '    ').length), 0);
+      this.#center();
     } catch(e) {
       this.#lines = this.#runs = null;
       this.#longest = 0;

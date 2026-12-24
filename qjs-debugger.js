@@ -291,7 +291,7 @@ const isFile = path => {
  *     out to dbg.address rather than accepting on `port`.
  */
 async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
-  if(!dbg.program) {
+  if(!dbg.program && !dbg.attached) {
     puts('No executable file specified. Use --args SCRIPT.js or pass it positionally.\n');
     exit(1);
   }
@@ -347,6 +347,7 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
         breakpoints: dbg.breakpoints.map(Debugger.breakpointRecord),
         program: dbg.program,
         sources: dbg.sourceFiles(),
+        lastRepeat: dbg.lastRepeat,
         cwd: cwd(),
         gitignore: gitignore(),
         state: !dbg.child || !dbg.session ? 'exited' : running || !dbg.stack.length ? 'running' : 'stopped',
@@ -381,7 +382,7 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
 
   const attach = connection => {
     const session = adapter.attachEngine(connection);
-    dbg.adopt(session, { runToMain: true }).then(publishBreakpoints, err => dbg.print(`adopt: ${err?.message ?? err}`));
+    dbg.adopt(session, { runToMain: !dbg.attached }).then(publishBreakpoints, err => dbg.print(`adopt: ${err?.message ?? err}`));
   };
 
   const browserConnector = LWSConnector(adapter, { mode: 'browser', name: 'browser' });
@@ -506,6 +507,7 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
     if(!started && level == LLL_ERR) std_err.puts(`${msg}\n`);
   });
 
+  /* attached by pid: the process is waiting for us on dbg.address */
   createServer(
     dbg.listen
       ? {
@@ -526,7 +528,8 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
   started = true;
   for(const name of ['log', 'info', 'warn', 'error', 'debug']) console[name] = (...args) => log(args.join(' '));
 
-  if(dbg.listen) {
+  if(dbg.attached) attach(await EngineConnection.connect(dbg.address, { transport: dbg.transport }));
+  else if(dbg.listen) {
     const argv = ['/usr/bin/env', `QUICKJS_DEBUG_ADDRESS=127.0.0.1:${port}`, dbg.interpreter, dbg.program, ...dbg.programArgs];
 
     if(dbg.captureOutput) {
@@ -729,7 +732,15 @@ function StartDAP(dbg) {
      defaults false ("connect": the engine is already listening) */
   adapter.onAttach = async args => {
     configure(args, false);
-    if(!dbg.address) throw new Error("attach requires 'address'");
+    if(args.pid !== undefined) {
+      const { attachByPid, processCwd } = await import('./attach.js');
+      const { host, port } = await attachByPid(+args.pid, { signal: args.signal ?? 'USR1', force: !!args.force });
+      dbg.address = `${host}:${port}`;
+      dbg.listen = false;
+      dbg.cwd ??= processCwd(+args.pid) ?? undefined;
+      stopOnEntry ||= args.stopOnEntry !== false; /* like gdb -p */
+    }
+    if(!dbg.address) throw new Error("attach requires 'address' or 'pid'");
     status(`attaching to ${dbg.address} (${dbg.listen ? 'waiting for the engine to connect' : 'connecting to the listening engine'})`);
 
     dbg.connection = dbg.listen
@@ -831,9 +842,9 @@ function Usage(name) {
       --strict          batch: stop at the first failed command
       --timeout SECS    batch: kill the debuggee after SECS, exit status 124
   -i, --interpreter I   debuggee interpreter (default: qjs, qjsm-debugger: qjsm)
-      --pid PID         attach to a running qjs/qjsm process (Linux): send it
+      --pid PID         attach to a running qjs/qjsm process: send it
                         a signal, find the debugger listener it opens on
-                        127.0.0.1 and connect to it (repl and gui modes).
+                        127.0.0.1 and connect to it (repl, gui, server).
                         The process must be a quickjs build with debugger-on-
                         signal; one client can attach per signal
       --signal NAME     the signal to send: USR1 (default), USR2, HUP; match
@@ -920,15 +931,18 @@ function main(...args) {
     exit(1);
   };
 
+  let targetCwd = null; /* of the process attached by pid */
+
   if(pid !== null) {
     if(!/^\d+$/.test(pid)) fail(`attach: invalid pid '${pid}'`);
     if(program !== null) fail('attach: a PID and a SCRIPT cannot be given together');
-    if(mode != 'repl' && mode != 'gui') fail(`attach: not supported in '${mode}' mode (repl, gui)`);
+    if(mode == 'dap') fail(`attach: in dap mode give the pid in the 'attach' configuration`);
 
     import('./attach.js')
-      .then(({ attachByPid }) => attachByPid(+pid, { signal, force }))
+      .then(async ({ attachByPid, processCwd }) => [await attachByPid(+pid, { signal, force }), processCwd(+pid)])
       .then(
-        listener => {
+        ([listener, cwd]) => {
+          targetCwd = cwd;
           /* the target blocks in accept() until we connect, so connect right away */
           address = `${listener.host}:${listener.port}`;
           puts(`${name}: process ${pid} ${listener.reused ? 'already has a listener waiting' : 'is waiting'} on ${address}\n`);
@@ -951,6 +965,7 @@ function main(...args) {
   if(program !== null) dbg.setProgram(program, programArgs);
   dbg.external = external || (program === null && (mode == 'repl' || mode == 'gui'));
   dbg.attached = !!attaching;
+  if(targetCwd) dbg.cwd = targetCwd; /* its file names are relative to that */
 
   switch (mode) {
     case 'repl':

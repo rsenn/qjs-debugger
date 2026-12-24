@@ -50,6 +50,21 @@ rm -f "$here/out.dbg" "$here/out.js" "$here/out.1" "$here/out.2"
 # the symbol scanner of the outline view
 if timeout 60 qjsm "$here/outline.test.js"; then check outline ok; else check outline bad; fi
 
+# tab completion and the editing keys of the GUI's command line
+if timeout 60 qjsm "$here/completion.test.js" > /dev/null; then check completion ok; else check completion bad "(run: qjsm test/completion.test.js)"; fi
+
+# 'return' and 'watch -l' with the values from the engine need quickjs patch 017
+cd "$here/engine" || exit 2
+out=$(timeout 60 qjsm "$root/qjs-debugger.js" -i "$interp" --plain --timeout 30 -x return.dbg return.js 2>&1 | sed -E 's/process [0-9]+/process N/')
+case $out in
+*"This engine cannot force a return."*) echo "skip return (engine without patch 017)" ;;
+*) if [ "$out" = "$(cat return.expected)" ]; then check return ok; else check return bad "(run: test/engine/return.dbg)"; fi ;;
+esac
+cd "$here/cases" || exit 2
+
+# attach by pid without /proc: the lsof and ss parsers
+if timeout 60 qjsm "$here/attach-parse.test.js" > /dev/null; then check attach-parse ok; else check attach-parse bad "(run: qjsm test/attach-parse.test.js)"; fi
+
 # library API
 if timeout 60 qjsm "$here/lib.test.js" "$interp"; then check library ok; else check library bad; fi
 

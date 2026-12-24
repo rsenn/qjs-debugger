@@ -1,19 +1,5 @@
-- Finish retiring imgui/: decide whether any of its remaining files (poc.js,
-  imgui-debugger.js, target.js, ...) are still worth keeping now that gui/ covers the
-  supported GUI mode, and remove the rest.
-
-- gui/ parity extras (gui/PLAN.md phase 5 leftovers beyond what's landed): full REPL
-  command parity in the console pane's command line (completion, history) matching the
-  terminal REPL.
-
-- watch: software watchpoints step with `next`, so a change made inside a called function shows up when it returns;
-  an engine-side data watch would be exact and fast.
-- return/jump: the engine protocol has no forced return, so `return` is missing; needs a protocol request.
-- server mode: replay the current state (entry stop, stack) to a client connecting late.
-- batch mode: `source FILE` command and `define`, if scripts start to need them.
-
-- attach by pid (`attach.js`, `--pid`): verified against a quickjs build with patch 010 (entry stop, break/continue, detach,
-  reuse of a waiting listener); test/run.sh uses a stand-in target. No `ss -ltnp` fallback where /proc is missing (reports
-  "only supported on Linux"); not wired into `-m server` or `-m dap`; the gui path is untested.
-- web UI (web/): not yet tried in Firefox or on a touch screen; no IME / dead-key input; copying text out of the canvas is not possible
-- web UI: fs reads are synchronous requests (web/shim/fs.js), sluggish if the server is remote; make TreePane and SourcePane load asynchronously
+- web UI: touch and input methods are only tested with synthetic events in headless browsers, not on a real touch
+  screen or with a real IME.
+- jump: no way to set the pc of a frame; needs the per-function stack depth table described for goto in the
+  quickjs TODO.md.
+- attach by pid without /proc (lsof/ss): only the parsers are tested, not tried on macOS or BSD.

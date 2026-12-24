@@ -92,10 +92,24 @@
             }
           },
           "attach": {
-            "required": [
-              "address"
-            ],
             "properties": {
+              "pid": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "description": "Attach to this running qjs/qjsm process instead of 'address': it is signalled and the listener it opens is used."
+              },
+              "signal": {
+                "type": "string",
+                "description": "With 'pid': the signal to send, as the process has it in QUICKJS_DEBUG_SIGNAL.",
+                "default": "USR1"
+              },
+              "force": {
+                "type": "boolean",
+                "description": "With 'pid': send the signal even if the process has no handler for it (that kills it).",
+                "default": false
+              },
               "address": {
                 "type": "string",
                 "description": "host:port of the already-running engine's debug socket.",

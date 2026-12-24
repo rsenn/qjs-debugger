@@ -160,6 +160,7 @@ export class RemoteDebugger {
     if(s.gitignore !== undefined) host.gitignore = s.gitignore;
     this.program = s.program ?? this.program;
     this.sources = s.sources ?? this.sources;
+    if(s.lastRepeat !== undefined) this.lastRepeat = s.lastRepeat;
     this.breakpoints = s.breakpoints ?? this.breakpoints;
     this.displays = s.displays ?? this.displays;
     if(state == 'exited' && (s.exited || this.#state != 'exited')) this.lastStop = { type: 'exited' };
