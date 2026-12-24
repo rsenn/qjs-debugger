@@ -4,7 +4,7 @@
  * qjsm test/dap-features.js [interpreter]   # needs an engine with patches 011 and 012
  * ```
  *
- * Needs an engine with patches 011-014 and the group 4 commit (disassemble, memory, data and instruction breakpoints). Each case launches test/cases/features.js, sets one kind of breakpoint, and
+ * Needs an engine with patches 011-014 and the group 4 commit (disassemble, memory, data and instruction breakpoints) plus 016 (step by instruction). Each case launches test/cases/features.js, sets one kind of breakpoint, and
  * lists the `i` seen at every stop.
  */
 import { spawn } from 'child_process';
@@ -345,6 +345,48 @@ check('stepIn with targetId enters the second callee', tg?.stepReason == 'stepIn
   const istop = await waitEvent('stopped');
   const itop = (await request('stackTrace', { threadId: tid })).body.stackFrames[0];
   check('instruction breakpoint stop', istop.body.reason == 'instruction breakpoint' && itop.name == 'f', JSON.stringify([istop.body, itop.name]));
+  await request('disconnect');
+  child.kill();
+
+  /* stepping by instruction, from the two calls of f in main */
+  start();
+  const caps = (await request('initialize', { adapterID: 'qjs', linesStartAt1: true, columnsStartAt1: true })).body;
+  check('stepping granularity capability', caps.supportsSteppingGranularity);
+  await request('launch', { program: lowlevel, interpreter, stopOnEntry: false });
+  await waitEvent('initialized');
+  await request('setBreakpoints', { source: { path: lowlevel }, breakpoints: [{ line: 10 }] });
+  await request('configurationDone');
+  const threadId = (await waitEvent('stopped')).body.threadId;
+  const top = async () => {
+    const f = (await request('stackTrace', { threadId })).body.stackFrames[0];
+    return { name: f.name, ref: f.instructionPointerReference, pc: Number(f.instructionPointerReference.split(':')[2]) };
+  };
+  const listing = async ref => (await request('disassemble', { memoryReference: ref, offset: -100000 })).body.instructions;
+  const offset = ins => parseInt(ins.address.split(':')[1], 16);
+  const step = async command => {
+    await request(command, { threadId, granularity: 'instruction' });
+    const { body } = await waitEvent('stopped');
+    return { reason: body.reason, ...(await top()) };
+  };
+
+  const main = await top();
+  const mainDis = await listing(main.ref);
+  const calls = mainDis.filter(i => /^call/.test(i.instruction));
+  await request('setInstructionBreakpoints', { breakpoints: calls.map(i => ({ instructionReference: i.address })) });
+  await request('continue', { threadId });
+  await waitEvent('stopped');
+
+  const into = await step('stepIn');
+  check('stepIn by instruction enters a call at pc 0', into.reason == 'stepIn' && into.name == 'f' && into.pc == 0, JSON.stringify(into));
+  const fList = await listing(into.ref);
+  const one = await step('next');
+  check('next by instruction moves one instruction', one.reason == 'step' && one.name == 'f' && one.pc == offset(fList[1]), JSON.stringify([one, offset(fList[1])]));
+
+  await request('continue', { threadId });
+  await waitEvent('stopped');
+  const over = await step('next');
+  const after = offset(mainDis[mainDis.indexOf(calls[1]) + 1]);
+  check('next by instruction steps over a call', over.reason == 'step' && over.name == 'main' && over.pc == after, JSON.stringify([over, after]));
   await request('disconnect');
   child.kill();
 }

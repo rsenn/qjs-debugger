@@ -218,7 +218,10 @@ export class DAPAdapter {
   async #resume(request) {
     this.#resuming++;
     try {
-      await this.#forward(request, request.arguments ?? {});
+      /* the engine steps by line unless told `instruction`; stepOut has no such variant */
+      const { granularity, ...args } = request.arguments ?? {};
+      if(granularity == 'instruction' && (request.command == 'next' || request.command == 'stepIn')) args.granularity = granularity;
+      await this.#forward(request, args);
     } finally {
       /* ...and a moment longer: a client that gets the response and the stop in one read may
          handle the stop first and then treat the response as "resumed" (Sublime's Debugger package
@@ -279,6 +282,7 @@ export class DAPAdapter {
             supportsReadMemoryRequest: true,
             supportsWriteMemoryRequest: true,
             supportsDataBreakpoints: true,
+            supportsSteppingGranularity: true,
             supportsSetVariable: true,
             supportsSetExpression: true,
             supportsLoadedSourcesRequest: true,

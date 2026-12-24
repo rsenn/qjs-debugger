@@ -212,6 +212,7 @@ All answer with an empty response and resume the program.
 | `next` | step over: next line in the same frame or a shallower one |
 | `stepIn` | stop at the next line of any frame. With `args.targetId` (from `stepInTargets`) it first runs to that call, then steps into it |
 | `stepOut` | run until the current function returns, stop in the caller |
+| `next`, `stepIn` with `args.granularity` `"instruction"` | step by one bytecode instruction (see `disassemble` and the `pc` of `stackTrace`). `next` stops before the next instruction of the same frame or a shallower one (calls are stepped over, breakpoints inside them still stop); `stepIn` before the very next instruction in any frame, so it enters a call at its first instruction. Stop reason `step` / `stepIn`. `stepOut` has no instruction variant; with `targetId` the target wins. An instruction that jumps to itself (`while(1);`) is checked once, so its repeats are skipped |
 | `pause` | not a resume: answers at once and sends a `StoppedEvent` with reason `pause` |
 
 ### 6.2 Stack and variables
@@ -275,7 +276,6 @@ range of a DataView, and are valid only until the program resumes.
 - `gotoTargets` / `goto`: the interpreter keeps the pc in a local and the stack depth at a jump
   target is not known at run time; a jump could corrupt the stack.
 - `restartFrame`: would need unwinding the C stack of nested calls.
-- stepping by instruction (`granularity` `instruction`): `next` and `stepIn` step by line.
 - watching frame locals: data breakpoints need an object to look at.
 - `module` and `loadedSource` events: clients re-request the lists.
 
@@ -325,5 +325,5 @@ Capabilities advertised by `initialize`: `supportsConfigurationDoneRequest`,
 `supportsStepInTargetsRequest`, `supportsBreakpointLocationsRequest`, `supportsSetVariable`,
 `supportsSetExpression`, `supportsLoadedSourcesRequest`, `supportsModulesRequest`,
 `supportsRestartRequest`, `supportsCompletionsRequest`, `supportsEvaluateForHovers`,
-`supportsTerminateRequest`, `supportsDisassembleRequest`, `supportsInstructionBreakpoints`,
+`supportsTerminateRequest`, `supportsDisassembleRequest`, `supportsInstructionBreakpoints`, `supportsSteppingGranularity`,
 `supportsReadMemoryRequest`, `supportsWriteMemoryRequest`, `supportsDataBreakpoints`.

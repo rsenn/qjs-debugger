@@ -28,7 +28,9 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   selection, lazily expanded (and cycle-safe) variables tree, a watches
   pane sharing the `display` model, a console with a full gdb command
   line (completion + history), hover value tooltips, a source tree
-  (all files or import-reachable only), clickable scrollbars, and F5/F10/F11/Shift-F11/Ctrl-R keys.
+  (all files or import-reachable only), clickable scrollbars, and keyboard shortcuts, shown on the toolbar buttons. Right click in the
+  source view: Run to here, Add watch, Add/Remove breakpoint, with the value
+  of the identifier under the pointer on top.
   Right-click in the file tree: expand the branch or everything, collapse all, set a
   filter pattern (substring, or a glob with `*`/`?`; empty shows all). The tree hides
   what `.gitignore` in the working directory lists, or without one paths matching
@@ -212,9 +214,10 @@ Low level: `disassemble` (frames carry an `instructionPointerReference`),
 `readMemory` / `writeMemory` (for ArrayBuffers, typed arrays and DataViews that
 `variables` gave a `memoryReference`) and data breakpoints
 (`dataBreakpointInfo` / `setDataBreakpoints`: write watches on own properties of
-objects and globals, reported just after the writing opcode). Stepping by
-instruction and watching frame locals are not available. These need the
-group 4 engine commit (quickjs 5df93e2).
+objects and globals, reported just after the writing opcode). Watching frame
+locals is not available. These need the group 4 engine commit (quickjs
+5df93e2). `next` and `stepIn` with `granularity` `instruction` step by one
+bytecode instruction (quickjs 6c2bd65).
 
 See `configurationAttributes` in `package.json` for the full set of
 launch/attach fields (`interpreter`, `cwd`, `transport`, `stopOnEntry`, …).
