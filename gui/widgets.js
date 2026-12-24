@@ -125,6 +125,59 @@ export function textWidth(vg, str, font = UI_FONT, size = FONT_SIZE - 2) {
   return Math.ceil(vg.TextBounds(0, 0, str, null, {}));
 }
 
+/** `str` cut to `width` px of the UI font, ending in an ellipsis */
+export function fit(vg, str, width, size = metrics.listSize) {
+  if(textWidth(vg, str, UI_FONT, size) <= width) return str;
+
+  let lo = 0,
+    hi = str.length;
+  while(lo < hi) {
+    const n = (lo + hi + 1) >> 1;
+    if(textWidth(vg, str.slice(0, n) + '…', UI_FONT, size) <= width) lo = n;
+    else hi = n - 1;
+  }
+  return lo ? str.slice(0, lo) + '…' : '';
+}
+
+/* a sheet with a folded corner, its left edge at x, centred on cy */
+export function fileIcon(vg, x, cy, color) {
+  const top = cy - 7,
+    bottom = cy + 7;
+
+  path(
+    vg,
+    [
+      [x + 1.5, top],
+      [x + 8, top],
+      [x + 11.5, top + 3.5],
+      [x + 11.5, bottom],
+      [x + 1.5, bottom],
+      [x + 1.5, top],
+    ],
+    color,
+  );
+  fillRect(vg, x + 4, cy, 5, 1, color);
+  fillRect(vg, x + 4, cy + 3, 5, 1, color);
+}
+
+/** the mark of an outline symbol, centred at (cx, cy) */
+export function symbolIcon(vg, cx, cy, kind, color) {
+  if(kind == 'function')
+    path(
+      vg,
+      [
+        [cx - 5, cy],
+        [cx, cy - 5],
+        [cx + 5, cy],
+        [cx, cy + 5],
+      ],
+      color,
+      true,
+    );
+  else if(kind == 'class') roundRect(vg, cx - 5, cy - 5, 10, 10, 2, color);
+  else circle(vg, cx, cy, 3.5, color);
+}
+
 /** `str` cut to `width` px of the monospace font, ending in an ellipsis */
 export function ellipsis(str, width) {
   const n = Math.floor(width / metrics.charW);
@@ -145,7 +198,7 @@ export function panel(vg, rect, title) {
   fillRect(vg, x, y, w, h, colors.sidebar);
   fillRect(vg, x, y + titleH - 1, w, 1, colors.border);
   strokeRect(vg, x, y, w + 1, h + 1, colors.border);
-  if(title) label(vg, x + pad + 4, centerY(y, titleH, FONT_SIZE - 3), title.toUpperCase(), colors.titleFg, FONT_SIZE - 3);
+  if(title) label(vg, x + pad, centerY(y, titleH, FONT_SIZE - 3), title, colors.bright, FONT_SIZE - 3);
 
   return { x: x + 1, y: y + titleH, w: w - 2, h: h - titleH - 1 };
 }

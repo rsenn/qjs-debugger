@@ -7,7 +7,7 @@
  */
 
 import { colors, metrics } from './theme.js';
-import { contains, ellipsis, roundRect, scrollbar, text } from './widgets.js';
+import { centerY, contains, fit, label, roundRect, scrollbar, textWidth } from './widgets.js';
 
 export const INPUT_H = () => metrics.rowH + 14; /* boxed edit line, also the console's */
 
@@ -40,7 +40,7 @@ export class WatchPane {
 
   draw(app, rect) {
     const { vg, dbg } = app;
-    const { rowH, pad, charW } = metrics;
+    const { listRowH: rowH, listSize: size, pad, charW } = metrics;
     const list = this.listRect(rect);
 
     /* merge expressions (model) with the values evaluated at the last stop */
@@ -51,7 +51,7 @@ export class WatchPane {
     vg.IntersectScissor(list.x, list.y, list.w, list.h);
 
     if(!this.#rows.length) {
-      text(vg, list.x + pad, list.y + pad, '(no watches)', colors.dim);
+      label(vg, list.x + pad, list.y + pad, '(no watches)', colors.dim, size);
     } else {
       const rows = Math.max(1, Math.floor((list.h - pad) / rowH));
       const max = Math.max(0, this.#rows.length - rows);
@@ -65,13 +65,14 @@ export class WatchPane {
         let x = list.x + pad;
 
         if(contains(row, app.mouse.x, app.mouse.y)) roundRect(vg, row.x, row.y, row.w, row.h, 4, colors.hover);
-        text(vg, x, y + 3, '×', colors.red);
+        const top = centerY(y, rowH, size);
+        label(vg, x, top, '×', colors.red, size);
         x += Math.round(2 * charW);
 
-        text(vg, x, y + 3, `${r.expr}:`, colors.varName);
-        x += Math.round((r.expr.length + 2) * charW);
+        label(vg, x, top, `${r.expr}:`, colors.varName, size);
+        x += textWidth(vg, `${r.expr}:`, undefined, size) + 8;
 
-        if(r.value != undefined) text(vg, x, y + 3, ellipsis(String(r.value).replace(/\s+/g, ' '), list.x + list.w - x - pad), colors.valObject);
+        if(r.value != undefined) label(vg, x, top, fit(vg, String(r.value).replace(/\s+/g, ' '), list.x + list.w - x - pad), colors.valObject, size);
       }
 
       scrollbar(vg, list, this.#rows.length, this.#lastRows, this.#scroll);
@@ -84,7 +85,7 @@ export class WatchPane {
 
   /** Row under (x, y) in the list area: { num, remove } or null. */
   rowAt(rect, x, y) {
-    const { rowH, pad, charW } = metrics;
+    const { listRowH: rowH, pad, charW } = metrics;
     const list = this.listRect(rect);
     if(y >= list.y + list.h) return null;
 

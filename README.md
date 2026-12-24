@@ -71,6 +71,7 @@ module code, inspect locals and closures, watch expressions across stops.
     -l, --listen          listen on ADDR, engine connects out (default)
     -c, --connect         engine listens on ADDR, debugger connects
     -t, --transport NAME  socket (AsyncSocket) | lws (TCPSocketStream)
+        --log FILE        server mode: log to FILE (default: only the URL is printed)
     -p, --port PORT       server mode: HTTP, WS ('debugger' subprotocol: JSON,
                           'debugger-raw': wire protocol) and the engine's TCP
                           connection all share PORT (default: 8998)

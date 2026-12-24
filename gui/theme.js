@@ -24,7 +24,7 @@ export const FONT_PATHS = [
 
 /* proportional font for titles and buttons */
 export const UI_FONT = 'ui';
-export const UI_FONT_PATHS = ['/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/TTF/DejaVuSans.ttf'];
+export const UI_FONT_PATHS = ['/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf', '/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/TTF/DejaVuSans.ttf'];
 
 /** Register the UI font on the nanovg context; returns the path or null. */
 export function loadFont(vg) {
@@ -94,6 +94,9 @@ export const colors = {
   trace: RGB(96, 165, 250),
   currentLine: RGB(46, 42, 20),
   currentBar: RGB(234, 179, 8),
+  selection: RGB(38, 92, 156) /* the cursor row of the focused list */,
+  selectionIdle: RGB(52, 56, 66) /* a picked row of an unfocused one */,
+  magenta: RGB(214, 90, 170),
   bannerText: RGB(253, 224, 71),
   shadow: RGBA(0, 0, 0, 110),
   editBg: RGB(232, 232, 228) /* boxed edit lines: console command, watch */,
@@ -132,6 +135,13 @@ export const metrics = {
   charW: 7 /* remeasured from the font in loadFont() */,
   get rowH() {
     return FONT_SIZE + 6;
+  },
+  /* the lists beside the source are set smaller and tighter, in UI_FONT */
+  get listSize() {
+    return FONT_SIZE - 3;
+  },
+  get listRowH() {
+    return FONT_SIZE + 4;
   },
   get titleH() {
     return this.rowH + 8;

@@ -26,7 +26,10 @@ import { ContextMenu } from './context-menu.js';
 import { SearchPane } from './search-pane.js';
 import { SourcePane } from './source-pane.js';
 import { StackPane } from './stack-pane.js';
+import { OutlinePane } from './outline-pane.js';
+import { loadSettings, saveSettings } from './settings.js';
 import { TreePane } from './tree-pane.js';
+import { TypeFilter } from './type-filter.js';
 import { VarsPane } from './vars-pane.js';
 import { INPUT_H, WatchPane } from './watch-pane.js';
 import * as toolbar from './toolbar.js';
@@ -44,7 +47,7 @@ const FRAME_MS = 33;
 const SCROLL_LINES = 3;
 const BORDER_GRAB = 4; /* px on either side of a pane border */
 const STRIP_W = 14; /* width of the retracted tree pane */
-const MIN_TREE_W = 150;
+const MIN_TREE_W = 180; /* the title bar controls fit */
 
 /* GLFW standard cursor shapes (the module exports no constants for them) */
 const CURSOR_SHAPES = { arrow: 0x36001, ibeam: 0x36002, hand: 0x36004, hresize: 0x36005, vresize: 0x36006 };
@@ -95,6 +98,12 @@ export class GuiApp {
     this.watches = new WatchPane();
     this.tree = new TreePane(getcwd());
     this.tree.setImports(dbg.sourceFiles());
+    this.outline = new OutlinePane();
+    this.settings = loadSettings();
+    this.tree.outline = !!this.settings.outline;
+    Object.assign(this.outline.kinds, this.settings.kinds);
+    this.treeType = new TypeFilter(this.tree, row => this.pickTreeRow(row));
+    this.outlineType = new TypeFilter(this.outline, symbol => this.pickSymbol(symbol));
     this.cmdline = new CommandLine({ boxed: true, placeholder: 'gdb command: break, next, bt, print … (help)' });
     this.evalLog = new ConsolePane();
     this.evalInput = new CommandLine({
@@ -196,6 +205,49 @@ export class GuiApp {
   /** the console pane's shown log and its input line */
   get consoleViews() {
     return this.consoleTab == 'evaluate' ? [this.evalLog, this.evalInput] : [this.console, this.cmdline];
+  }
+
+  /** true: the keyboard filters the files or the outline list */
+  get typing() {
+    return this.focusedInput == this.treeType || this.focusedInput == this.outlineType;
+  }
+
+  /** the list `filter` got the keyboard */
+  focusList(filter) {
+    if(this.focusedInput == filter) return;
+
+    this.releaseList();
+    if(this.tree.editing) this.tree.cancelFilter(this);
+    this.#beforeList = this.focusedInput;
+    this.focusedInput = filter;
+  }
+
+  /** the lists give the keyboard back and drop what was typed */
+  releaseList() {
+    if(!this.typing) return;
+
+    this.focusedInput.set('');
+    this.focusedInput = this.#beforeList ?? this.cmdline;
+  }
+
+  #beforeList = null;
+
+  /** a row of the files list was clicked or entered */
+  pickTreeRow(row) {
+    if(!row) return;
+    this.tree.selected = row.path;
+
+    if(row.dir) return this.tree.toggle(row);
+    if(this.tree.chained) return this.source.show(this.source.file, 1);
+    if(this.tree.typed) this.tree.keepOpen(row);
+    this.source.show(this.dbg.engineName(row.path), 1);
+  }
+
+  /** an outline row was clicked or entered */
+  pickSymbol(symbol) {
+    if(!symbol) return;
+    this.outline.selected = symbol;
+    this.source.show(this.source.file, symbol.line, { mark: symbol.line });
   }
 
   selectConsoleTab(id) {
@@ -371,6 +423,7 @@ export class GuiApp {
     const { content } = this;
     const targets = [
       [this.tree, content.tree && this.tree.listRect],
+      [this.outline, content.outline && this.outline.listRect],
       this.search.open ? [this.search, this.search.listRect] : [this.source, content.source && this.source.codeRect],
       [this.varsPane, content.vars],
       [this.watches, content.watches && this.watches.listRect(content.watches)],
@@ -462,7 +515,8 @@ export class GuiApp {
     else if(this.scrollDrag) shape = 'hand';
     else if(this.scrollTarget(x, y)) shape = 'hand';
     else if(this.paneBorderAt(x, y)) shape = ['src', 'tree'].includes(this.paneBorderAt(x, y)) ? 'hresize' : 'vresize';
-    else if(this.treeToggleHit(x, y) || this.treeModeHit(x, y)) shape = 'hand';
+    else if(this.treeToggleHit(x, y) || this.treeModeHit(x, y) || this.outlineKindHit(x, y)) shape = 'hand';
+    else if(content.outline && contains(content.outline, x, y)) shape = this.outline.rowAt(x, y) ? 'hand' : 'arrow';
     else if(content.tree && contains(content.tree, x, y)) shape = this.tree.rowAt(content.tree, x, y) ? 'hand' : 'arrow';
     else if(contains(panes.toolbar, x, y)) shape = toolbar.hit(this, panes.toolbar, x, y) ? 'hand' : 'arrow';
     else if(content.source && contains(content.source, x, y)) shape = this.source.tabAt(x, y) || this.source.gutterHit(x, y) != null ? 'hand' : 'ibeam';
@@ -517,6 +571,7 @@ export class GuiApp {
         const { content } = app;
 
         if(app.menu.open) return app.menu.click(x, y);
+        if(!contains(app.panes.tree, x, y)) app.releaseList();
 
         /* scrollbar press: jump there and start dragging the thumb */
         const scroll = app.scrollTarget(x, y);
@@ -542,12 +597,20 @@ export class GuiApp {
         } else if(app.treeModeHit(x, y)) {
           const hit = app.treeModeHit(x, y);
           if(hit == 'sort') app.tree.sorted = !app.tree.sorted;
-          else app.setTreeMode(hit);
+          else if(hit == 'outline') app.toggleOutline();
+          else app.setTreeMode(app.tree.mode == 'imports' ? 'all' : 'imports');
+        } else if(app.outlineKindHit(x, y)) {
+          app.toggleOutlineKind(app.outlineKindHit(x, y));
+        } else if(content.outline && contains(content.outline, x, y)) {
+          app.focusList(app.outlineType);
+          app.pickSymbol(app.outline.rowAt(x, y));
         } else if(content.tree && contains(content.tree, x, y)) {
           const row = app.tree.rowAt(content.tree, x, y);
-          if(app.tree.filter && y < app.tree.listRect.y) app.tree.editFilter(app);
-          else if(row?.dir) app.tree.toggle(row);
-          else if(row) app.source.show(app.dbg.engineName(row.path), 1);
+          /* the filter line: open it, or leave it as it is being edited */
+          if(!app.tree.typed && (app.tree.editing || app.tree.filter) && y < app.tree.listRect.y) return app.tree.editing || app.tree.editFilter(app);
+
+          app.focusList(app.treeType);
+          app.pickTreeRow(row);
         } else if(app.search.open && contains(app.panes.source, x, y)) {
           const i = app.search.rowAt(x, y);
           if(i >= 0) app.search.jump(app, i);
@@ -598,7 +661,8 @@ export class GuiApp {
         /* sideways: a horizontal wheel, or shift and the wheel */
         if(contains(app.panes.source, x, y) && !app.search.open && (dx || app.shiftHeld())) return app.source.scrollColumns(-Math.sign(dx || dy) * SCROLL_LINES * 2);
 
-        if(contains(app.panes.tree, x, y)) app.tree.scrollBy(lines);
+        if(app.content.outline && contains(app.content.outline, x, y)) app.outline.scrollBy(lines);
+        else if(contains(app.panes.tree, x, y)) app.tree.scrollBy(lines);
         else if(contains(app.panes.source, x, y)) (app.search.open ? app.search : app.source).scrollBy(lines);
         else if(contains(app.panes.vars, x, y)) app.varsPane.scrollBy(lines);
         else if(contains(app.panes.watches, x, y)) app.watches.scrollBy(lines);
@@ -613,6 +677,7 @@ export class GuiApp {
         if(action != PRESS && action != REPEAT) return;
 
         if(key == KEY_ESCAPE && app.menu.open) app.menu.close();
+        else if(key == KEY_ESCAPE && app.typing) app.focusedInput.text ? app.focusedInput.set('') : app.releaseList();
         else if(key == KEY_ESCAPE && app.focusedInput == app.tree.filterInput) app.tree.cancelFilter(app);
         else if(key == 70 /* F */ && mods & MOD_CONTROL) app.search.show(app);
         else if(app.search.open && app.focusedInput == app.search.input && app.search.handleKey(app, key)) return;
@@ -694,6 +759,7 @@ export class GuiApp {
 
     this.menu.close();
     if(!this.search.open && this.content.source && contains(this.content.source, x, y)) return this.#openSourceMenu(x, y);
+    if(this.content.outline && contains(this.content.outline, x, y)) return this.#openOutlineMenu(x, y);
     if(!rect || !contains(rect, x, y)) return;
 
     const { tree } = this;
@@ -701,7 +767,7 @@ export class GuiApp {
     /* the branch under the pointer, else the one of the file in the source pane */
     const file = row?.path ?? (this.source.file ? resolve(this.source.file) : null);
     const branch = row?.dir ? row.path : file ? dirname(file) : tree.root;
-    const dirs = !tree.filter; /* a filtered tree is fully open */
+    const dirs = !tree.pattern && !tree.chained; /* those views are fully open */
 
     this.menu.show(
       x,
@@ -710,12 +776,25 @@ export class GuiApp {
         { label: 'Expand current branch', enabled: dirs, action: () => (tree.reveal(branch), tree.expandBranch(tree.mode == 'imports' || branch.startsWith(tree.root) ? branch : tree.root)) },
         { label: 'Expand all', enabled: dirs, action: () => tree.expandAll() },
         { label: 'Collapse all', enabled: dirs, action: () => tree.collapseAll() },
-        { label: 'Set filter pattern...', action: () => tree.editFilter(this) },
+        { label: 'Set filter pattern...', enabled: !this.content.outline, action: () => (this.releaseList(), tree.editFilter(this)) },
         { label: tree.showIgnored ? 'Hide ignored files' : 'Show ignored files', enabled: tree.mode == 'all', action: () => tree.toggleIgnored() },
       ],
       this.width,
       this.height,
     );
+  }
+
+  /** outline row menu: breakpoints on functions */
+  #openOutlineMenu(x, y) {
+    const { dbg, source } = this;
+    const symbol = this.outline.rowAt(x, y);
+    if(symbol?.kind != 'function') return;
+
+    const { file } = source;
+    const set = dbg.breakpoints.find(b => b.file == file && (b.line == symbol.bodyLine || b.line == symbol.line));
+    const line = set?.line ?? symbol.bodyLine;
+
+    this.menu.show(x, y, [{ label: `${set ? 'Remove' : 'Add'} breakpoint`, action: () => dbg.toggleBreakpoint(file, line) }], this.width, this.height);
   }
 
   /** source view menu; an identifier near the pointer is described on top */
@@ -757,13 +836,46 @@ export class GuiApp {
     this.dbg.execute(`advance ${file}:${line}`).catch(err => this.dbg.print(`${err?.message ?? err}`));
   }
 
+  /* what the title bar button under the pointer does */
+  #buttonTip() {
+    const { x, y } = this.mouse;
+    const rects = [
+      ...(this.treeOpen && this.content.tree ? this.tree.headerRects(this.vg, this.panes.tree) : []),
+      ...(this.content.outline ? this.outline.headerRects(this.vg, this.panes.outline) : []),
+    ];
+    return rects.find(r => contains(r, x, y))?.tip ?? null;
+  }
+
   /** Switch the tree between 'all' files and the files reachable by 'imports'. */
   setTreeMode(mode) {
     if(mode == 'imports') this.tree.setImports(this.dbg.sourceFiles());
     this.tree.mode = mode;
   }
 
-  /** The 'sort' / 'all' / 'imports' label under (x, y) in the tree title bar, or null. */
+  toggleOutline() {
+    /* the outline view has no filter line: do not leave the keyboard in it */
+    if(this.tree.editing) this.tree.cancelFilter(this);
+    this.releaseList();
+    this.tree.outline = !this.tree.outline;
+    this.#saveOutline();
+  }
+
+  toggleOutlineKind(kind) {
+    this.outline.kinds[kind] = !this.outline.kinds[kind];
+    this.#saveOutline();
+  }
+
+  #saveOutline() {
+    saveSettings(Object.assign(this.settings, { outline: this.tree.outline, kinds: this.outline.kinds }));
+  }
+
+  /** the outline kind whose title bar toggle is under (x, y), or null */
+  outlineKindHit(x, y) {
+    if(!this.content.outline) return null;
+    return this.outline.headerRects(this.vg, this.panes.outline).find(r => contains(r, x, y))?.kind ?? null;
+  }
+
+  /** the tree title bar button under (x, y): 'sort', 'imports', 'outline' or null */
   treeModeHit(x, y) {
     if(!this.treeOpen) return null;
     const hit = this.tree.headerRects(this.vg, this.panes.tree).find(r => contains(r, x, y));
@@ -776,6 +888,7 @@ export class GuiApp {
   }
 
   toggleTree() {
+    this.releaseList();
     this.treeOpen = !this.treeOpen;
   }
 
@@ -871,6 +984,10 @@ export class GuiApp {
     const t = this.panes.tree;
     const { charW, pad } = metrics;
 
+    /* the keyboard went elsewhere: nothing stays filtered */
+    for(const f of [this.treeType, this.outlineType]) if(f.text && this.focusedInput != f) f.set('');
+
+    this.content.outline = null;
     if(t.w <= 0) return (this.content.tree = null);
 
     vg.Save();
@@ -879,9 +996,12 @@ export class GuiApp {
     if(this.treeOpen || t.w > STRIP_W + 8) {
       /* a narrow pane has no room for the title beside the header's controls */
       const room = Math.min(...this.tree.headerRects(vg, t).map(r => r.x)) - t.x;
-      this.content.tree = panel(vg, t, room > textWidth(vg, 'FILES') + 16 ? 'Files' : '');
-      this.tree.drawHeader(this, t);
+      const [files, below] = this.#splitTree(t);
+      this.content.tree = panel(vg, files, room > textWidth(vg, 'Files') + 16 ? 'Files' : '');
+      this.tree.drawHeader(this, files);
       this.tree.draw(this, this.content.tree);
+      if(this.focusedInput == this.treeType) strokeRect(vg, files.x, files.y, files.w, files.h, colors.accent);
+      if(below) this.#drawOutline((this.panes.outline = below));
     } else {
       this.content.tree = null;
       fillRect(vg, t.x, t.y, t.w, t.h, colors.sidebar);
@@ -892,21 +1012,54 @@ export class GuiApp {
     vg.Restore();
   }
 
+  /* the files box and, in the outline view, the box below it */
+  #splitTree(t) {
+    const { rowH, titleH, pad } = metrics;
+
+    this.tree.current = this.source.file;
+    this.tree.focused = this.focusedInput == this.treeType;
+    this.outline.focused = this.focusedInput == this.outlineType;
+    if(!this.tree.outline || !this.tree.current) return [t, null];
+
+    /* just the rows of the file and its directories (or of the matches and
+       the filter line), at most half the pane */
+    const line = this.tree.typed ? rowH + 8 : 0;
+    const h = Math.min(Math.floor(t.h / 2), titleH + line + this.tree.rows().length * metrics.listRowH + 2 * pad);
+    return [
+      { ...t, h },
+      { ...t, y: t.y + h, h: t.h - h },
+    ];
+  }
+
+  #drawOutline(rect) {
+    const { vg } = this;
+    const room = Math.min(...this.outline.headerRects(vg, rect).map(r => r.x)) - rect.x;
+
+    this.content.outline = panel(vg, rect, room > textWidth(vg, 'Outline') + 16 ? 'Outline' : '');
+    this.outline.drawHeader(this, rect);
+    this.outline.draw(this, this.content.outline);
+    if(this.focusedInput == this.outlineType) strokeRect(vg, rect.x, rect.y, rect.w, rect.h, colors.accent);
+  }
+
   #drawTooltip() {
-    if(!this.tooltip) return;
+    const button = this.menu.open ? null : this.#buttonTip();
+    const tip = this.menu.open ? null : (button ?? this.tooltip?.text);
+    if(!tip) return;
 
     const { vg, mouse } = this;
     const { rowH, pad, charW } = metrics;
 
-    const str = this.tooltip.text.length > 160 ? this.tooltip.text.slice(0, 157) + '...' : this.tooltip.text;
-    const w = Math.ceil(str.length * charW) + 2 * pad;
+    const str = tip.length > 160 ? tip.slice(0, 157) + '...' : tip;
+    /* a button's name in the UI font, a value in the code font */
+    const w = (button ? textWidth(vg, str) : Math.ceil(str.length * charW)) + 2 * pad;
     const h = rowH + 2 * pad;
     const x = Math.max(0, Math.min(this.width - w, mouse.x + 12));
     const y = Math.max(0, Math.min(this.height - h, mouse.y + 16));
 
     fillRect(vg, x, y, w, h, colors.titleBg);
     strokeRect(vg, x, y, w, h, colors.border);
-    text(vg, x + pad, y + pad, str, colors.text);
+    if(button) label(vg, x + pad, y + pad, str, colors.text);
+    else text(vg, x + pad, y + pad, str, colors.text);
   }
 
   /** Ease the tree width toward its target; snaps once within a pixel. */

@@ -10,10 +10,10 @@
  *   app.expandedSections  Set('local' | 'closure' | 'global')
  */
 
-import { colors, FONT_SIZE, metrics } from './theme.js';
-import { centerY, chevron, contains, ellipsis, fillRect, label, roundRect, scrollbar, text } from './widgets.js';
+import { colors, metrics } from './theme.js';
+import { centerY, chevron, contains, fillRect, fit, label, roundRect, scrollbar, textWidth } from './widgets.js';
 
-const INDENT = 2; /* chars per tree level */
+const INDENT = 16; /* px per tree level */
 
 const SECTIONS = [
   ['local', 'Locals'],
@@ -96,14 +96,14 @@ export class VarsPane {
 
   draw(app, rect) {
     const { vg, dbg } = app;
-    const { rowH, pad, charW } = metrics;
+    const { listRowH: rowH, listSize: size, pad } = metrics;
 
     vg.Save();
     vg.IntersectScissor(rect.x, rect.y, rect.w, rect.h);
 
     if(!dbg.stack.length) {
       const msg = dbg.child ? '(running)' : '(not stopped)';
-      text(vg, rect.x + pad + 4, rect.y + pad, msg, colors.dim);
+      label(vg, rect.x + pad + 4, rect.y + pad, msg, colors.dim, size);
       this.#flat = [];
       vg.Restore();
       return;
@@ -120,7 +120,8 @@ export class VarsPane {
     for(let i = this.#scroll; i < this.#flat.length && i < this.#scroll + rows; i++, y += rowH) {
       const r = this.#flat[i];
       const row = { x: rect.x + 6, y, w: rect.w - 12, h: rowH };
-      let x = row.x + pad + Math.round(Math.max(0, r.depth - 1) * INDENT * charW);
+      let x = row.x + pad + Math.max(0, r.depth - 1) * INDENT;
+      const top = centerY(y, rowH, size);
       const hover = contains(row, app.mouse.x, app.mouse.y);
 
       /* one card per scope: the header band, then its rows on a shade */
@@ -128,27 +129,27 @@ export class VarsPane {
         roundRect(vg, row.x, row.y + 1, row.w, row.h - 1, 5, colors.card, hover ? colors.accent : colors.border);
         chevron(vg, x + 4, y + rowH / 2, app.expandedSections.has(r.section), colors.titleFg);
         const suffix = r.count == null ? '' : ` (${r.count})`;
-        label(vg, x + 16, centerY(y, rowH, FONT_SIZE - 2), r.label + suffix, colors.bright);
+        label(vg, x + 16, top, r.label + suffix, colors.bright, size);
         continue;
       }
 
       fillRect(vg, row.x, row.y, row.w, row.h, hover ? colors.hover : colors.sidebar);
 
       if(r.kind == 'info') {
-        text(vg, x + 2 * charW, y + 3, r.label, colors.dim);
+        label(vg, x + 16, top, r.label, colors.dim, size);
         continue;
       }
 
       if(r.ref > 0) chevron(vg, x + 4, y + rowH / 2, app.expandedVars.has(r.ref), colors.blue);
-      x += Math.round(2 * charW);
+      x += 16;
 
       const name = `${r.label}:`;
-      text(vg, x, y + 3, name, colors.varName);
+      label(vg, x, top, name, colors.varName, size);
 
       /* the value right aligned, cut to what the name leaves free */
-      const room = row.x + row.w - pad - x - Math.round((name.length + 1) * charW);
-      const value = ellipsis(String(r.value ?? '').replace(/\s+/g, ' '), room);
-      text(vg, row.x + row.w - pad - Math.ceil(value.length * charW), y + 3, value, valueColor(r));
+      const room = row.x + row.w - pad - x - textWidth(vg, name, undefined, size) - 8;
+      const value = fit(vg, String(r.value ?? '').replace(/\s+/g, ' '), room);
+      label(vg, row.x + row.w - pad - textWidth(vg, value, undefined, size), top, value, valueColor(r), size);
     }
 
     scrollbar(vg, rect, this.#flat.length, rows, this.#scroll);
@@ -158,7 +159,7 @@ export class VarsPane {
 
   /** Flattened row at (x, y) from the last draw, or null. */
   rowAt(rect, x, y) {
-    const { rowH, pad } = metrics;
+    const { listRowH: rowH, pad } = metrics;
     const i = this.#scroll + Math.floor((y - rect.y - pad) / rowH);
     return this.#flat[i] ?? null;
   }

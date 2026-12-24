@@ -34,6 +34,7 @@ message(\"Wrote '\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/quickjs/qjs-debugger.
 # gui mode (loaded dynamically by qjs-debugger -m gui)
 install(FILES gui/main.js gui/theme.js gui/widgets.js gui/toolbar.js gui/source-pane.js gui/console-pane.js
               gui/stack-pane.js gui/vars-pane.js gui/tree-pane.js gui/command-line.js gui/watch-pane.js gui/search-pane.js gui/context-menu.js gui/ignore.js
+              gui/outline.js gui/outline-pane.js gui/settings.js gui/match.js gui/type-filter.js
         DESTINATION ${QJS_DEBUGGER_LIBDIR}/gui)
 
 # server mode's browser UI, served statically at path 'examples/browser'
@@ -43,7 +44,7 @@ install(FILES examples/browser/index.html examples/browser/ide.js DESTINATION ${
 # the NanoVG web UI: the gui/ panes in the browser, on qjs-nanovg's wasm build.
 # Without that build server mode serves the DOM UI above.
 install(FILES web/index.html web/app.js web/remote-debugger.js DESTINATION ${QJS_DEBUGGER_LIBDIR}/web)
-install(FILES web/shim/host.js web/shim/glfw.js web/shim/path.js web/shim/fs.js web/shim/os.js web/shim/std.js web/shim/repl.js
+install(FILES web/shim/host.js web/shim/glfw.js web/shim/path.js web/shim/fs.js web/shim/os.js web/shim/std.js web/shim/repl.js web/shim/settings.js
         DESTINATION ${QJS_DEBUGGER_LIBDIR}/web/shim)
 
 set(QJS_NANOVG_WEB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../qjs-nanovg/web" CACHE PATH "qjs-nanovg's web/ directory")

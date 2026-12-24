@@ -19,7 +19,7 @@ import { readFileSync, readdirSync } from 'fs';
 import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, stat as osStat, setTimeout as osSetTimeout, signal as osSignal, SIGUSR1 } from 'os';
 import { basename, dirname, isDirectory, join, resolve } from 'path';
 import { REPL } from 'repl';
-import { exit, getenv, open as fopen, out as stdout, puts } from 'std';
+import { err as std_err, exit, getenv, open as fopen, out as stdout, puts } from 'std';
 import { TextDecoder, TextEncoder } from 'textcode';
 import process from 'process';
 import Console from 'console';
@@ -290,17 +290,30 @@ const isFile = path => {
  *     it keeps using the plain EngineConnection.connect() path, dialing
  *     out to dbg.address rather than accepting on `port`.
  */
-async function StartServer(dbg, { port = 8998 } = {}) {
+async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
   if(!dbg.program) {
     puts('No executable file specified. Use --args SCRIPT.js or pass it positionally.\n');
     exit(1);
   }
 
-  const { createServer, LWSMPRO_NO_MOUNT, LWSMPRO_FILE, LWSMPRO_CALLBACK, LWS_WRITE_HTTP_FINAL, LWS_SERVER_OPTION_FALLBACK_TO_APPLY_LISTEN_ACCEPT_CONFIG } = await import('lws.so');
+  /* the terminal belongs to the debuggee, which may be a TUI: after the
+     banner nothing of ours goes there, only into `logFile` if given */
+  const logTo = logFile ? fopen(logFile, 'a') : null;
+  if(logFile && !logTo) {
+    puts(`${logFile}: cannot open log file\n`);
+    exit(1);
+  }
+  const log = text => {
+    logTo?.puts(`[${new Date().toISOString()}] ${text}\n`);
+    logTo?.flush();
+  };
+  let started = false;
+
+  const { createServer, logLevel, LLL_ERR, LLL_WARN, LLL_NOTICE, LLL_USER, LWSMPRO_NO_MOUNT, LWSMPRO_FILE, LWSMPRO_CALLBACK, LWS_WRITE_HTTP_FINAL, LWS_SERVER_OPTION_FALLBACK_TO_APPLY_LISTEN_ACCEPT_CONFIG } = await import('lws.so');
   const { LWSConnector, LWSEngineConnector } = await import('./connector-lws.js');
 
   const adapter = new DebuggerServerAdapter({ timeout: 0 });
-  adapter.onstatus = msg => (stdout.puts(`[server] ${msg}\n`), stdout.flush());
+  adapter.onstatus = msg => log(`[server] ${msg}`);
 
   /* ide.js connects with `new WebSocket(url, 'browser')` — an explicit
      Sec-WebSocket-Protocol header, required for mount-based dispatch to
@@ -378,7 +391,7 @@ async function StartServer(dbg, { port = 8998 } = {}) {
 
   /* the NanoVG web UI needs qjs-nanovg's wasm build; without it '/' is the DOM UI */
   const nanovgDir = [getenv('QJS_DEBUGGER_NANOVG'), join(webDir, 'nanovg'), join(scriptDir, '..', 'qjs-nanovg', 'web')].find(dir => dir && ['nanovg.js', 'nanovg-web.js', 'nanovg-web.wasm'].every(f => isFile(join(dir, f))));
-  if(!nanovgDir) stdout.puts('[server] no NanoVG web build (qjs-nanovg/web, or QJS_DEBUGGER_NANOVG): serving the DOM UI\n');
+  if(!nanovgDir) log('[server] no NanoVG web build (qjs-nanovg/web, or QJS_DEBUGGER_NANOVG): serving the DOM UI');
 
   /* GET /source?path=<abs>, for stack frames outside demoDir (our targets
      are always given as absolute paths) — same as qjs-lws's own
@@ -417,7 +430,7 @@ async function StartServer(dbg, { port = 8998 } = {}) {
   function serveFont(wsi) {
     const ui = /(?:^|&)name=ui(?:&|$)/.test(wsi.headers?.['uri-args'] ?? '');
     const paths = ui
-      ? ['/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/TTF/DejaVuSans.ttf']
+      ? ['/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf', '/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/TTF/DejaVuSans.ttf']
       : ['/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf', '/usr/share/fonts/TTF/DejaVuSansMono.ttf'];
     const path = paths.find(isFile);
 
@@ -483,19 +496,37 @@ async function StartServer(dbg, { port = 8998 } = {}) {
     browserConnector,
   ];
 
+  const { SubprocessStream } = await import('lws/subprocess-stream.js');
+
+  /* set after the imports: lws's own modules install their logger when
+     loaded. libwebsockets writes to stderr otherwise; a failure to start
+     still shows there */
+  logLevel(LLL_ERR | (logTo ? LLL_WARN | LLL_NOTICE | LLL_USER : 0), (level, msg) => {
+    log(msg);
+    if(!started && level == LLL_ERR) std_err.puts(`${msg}\n`);
+  });
+
+  createServer(
+    dbg.listen
+      ? {
+          port,
+          vhostName: 'localhost',
+          options: LWS_SERVER_OPTION_FALLBACK_TO_APPLY_LISTEN_ACCEPT_CONFIG,
+          listenAcceptRole: 'raw-skt',
+          listenAcceptProtocol: 'engine',
+          mounts: browserMounts,
+          protocols: [...protocols, { name: 'engine', ...LWSEngineConnector({ onConnect: attach }) }],
+        }
+      : { port, vhostName: 'localhost', mounts: browserMounts, protocols },
+  );
+
+  /* before the debuggee is spawned, so that it cannot draw over the line */
+  stdout.puts(`Debugger server: http://0.0.0.0:${port}/ (browser demo), ws://0.0.0.0:${port}/ ('debugger' subprotocol: JSON, 'debugger-raw': wire protocol)\n`);
+  stdout.flush();
+  started = true;
+  for(const name of ['log', 'info', 'warn', 'error', 'debug']) console[name] = (...args) => log(args.join(' '));
+
   if(dbg.listen) {
-    const { SubprocessStream } = await import('lws/subprocess-stream.js');
-
-    createServer({
-      port,
-      vhostName: 'localhost',
-      options: LWS_SERVER_OPTION_FALLBACK_TO_APPLY_LISTEN_ACCEPT_CONFIG,
-      listenAcceptRole: 'raw-skt',
-      listenAcceptProtocol: 'engine',
-      mounts: browserMounts,
-      protocols: [...protocols, { name: 'engine', ...LWSEngineConnector({ onConnect: attach }) }],
-    });
-
     const argv = ['/usr/bin/env', `QUICKJS_DEBUG_ADDRESS=127.0.0.1:${port}`, dbg.interpreter, dbg.program, ...dbg.programArgs];
 
     if(dbg.captureOutput) {
@@ -509,14 +540,8 @@ async function StartServer(dbg, { port = 8998 } = {}) {
       cwd: dbg.cwd ?? undefined,
       stdio: 'inherit',
     });
-    const connection = await EngineConnection.connect(dbg.address, { transport: dbg.transport });
-    attach(connection);
-
-    createServer({ port, vhostName: 'localhost', mounts: browserMounts, protocols });
+    attach(await EngineConnection.connect(dbg.address, { transport: dbg.transport }));
   }
-
-  stdout.puts(`Debugger server: http://0.0.0.0:${port}/ (browser demo), ws://0.0.0.0:${port}/ ('debugger' subprotocol: JSON, 'debugger-raw': wire protocol)\n`);
-  stdout.flush();
 }
 
 /* Forwards one of the debuggee's output streams to every connected
@@ -791,6 +816,9 @@ function Usage(name) {
   -p, --port PORT       server mode: HTTP, WS ('debugger' subprotocol: JSON,
                         'debugger-raw': wire protocol) and the engine's TCP
                         connection all share PORT (default: 8998)
+      --log FILE        server mode: append the server's and libwebsockets'
+                        messages to FILE. Without it only the line with the
+                        URL is printed; the terminal is the debuggee's
   -x, --batch FILE      run the commands in FILE ('-': stdin), no line editor
       --plain           plain text output, no ANSI; commands from stdin
                         unless --batch is given (also: --no-color)
@@ -838,6 +866,7 @@ function main(...args) {
     signal = 'USR1',
     force = false,
     capture = false,
+    logFile = null,
     program = null,
     programArgs = [];
 
@@ -854,6 +883,7 @@ function main(...args) {
     else if((m = arg.match(/^--signal(?:=(.*))?$/))) signal = m[1] ?? args[++i];
     else if(arg == '--force') force = true;
     else if(arg == '--capture-output') capture = true;
+    else if((m = arg.match(/^--log(?:=(.*))?$/))) logFile = m[1] ?? args[++i];
     else if((m = arg.match(/^(?:-m|--mode)(?:=(.*))?$/))) mode = m[1] ?? args[++i];
     else if((m = arg.match(/^(?:-a|--address)(?:=(.*))?$/))) address = m[1] ?? args[++i];
     else if((m = arg.match(/^(?:-p|--port)(?:=(.*))?$/))) port = +(m[1] ?? args[++i]);
@@ -953,7 +983,7 @@ function main(...args) {
       break;
 
     case 'server':
-      StartServer(dbg, { port }).catch(err => {
+      StartServer(dbg, { port, logFile }).catch(err => {
         puts(`${name}: cannot start server: ${err.message}\n`);
         exit(1);
       });

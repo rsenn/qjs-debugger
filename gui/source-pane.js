@@ -51,6 +51,11 @@ export class SourcePane {
     if(this.#lines && line) this.#top = Math.max(1, line - Math.floor(this.#visibleRows / 2));
   }
 
+  /** the shown file's lines, or null; another array after every load() */
+  get lines() {
+    return this.#lines;
+  }
+
   /** (re)read the shown file */
   load() {
     try {

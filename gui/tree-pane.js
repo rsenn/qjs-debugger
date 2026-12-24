@@ -8,27 +8,43 @@
  * Two views, both trees: 'all' (the working directory) and 'imports' (only
  * the files the program reaches through imports, as dbg.sourceFiles(); files
  * outside the working directory sit under their own top-level directory).
+ * With `outline` on, only the file in the source pane and the directories
+ * above it are listed, and main.js puts the outline pane below.
  */
 
 import { readdirSync } from 'fs';
 import { isDirectory, join, relative, resolve } from 'path';
 import { CommandLine } from './command-line.js';
 import { ignoreRules } from './ignore.js';
-import { colors, FONT_SIZE, metrics } from './theme.js';
-import { centerY, circle, contains, fillRect, folder, label, roundRect, scrollbar, text, textWidth } from './widgets.js';
+import { matcher } from './match.js';
+import { colors, metrics } from './theme.js';
+import { centerY, chevron, circle, contains, fileIcon, fillRect, fit, folder, label, path, roundRect, scrollbar } from './widgets.js';
 
 const HIDDEN = new Set(['node_modules']);
 const MAX_WALK = 5000; /* entries visited by 'expand all' and the filter */
-const ICON_W = 22; /* folder icon and the gap after it */
+const ARROW_W = 14; /* the disclosure arrow */
+const ICON_W = 22; /* folder or file icon and the gap after it */
 const INDENT = 16; /* per directory level */
 
-/** substring of the path, or a glob when it has * or ?; smartcase */
-function matcher(pattern) {
-  const flags = pattern == pattern.toLowerCase() ? 'i' : '';
-  const source = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  const re = /[*?]/.test(pattern) ? new RegExp(`(^|/)${source.replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`, flags) : new RegExp(source, flags);
-  return path => re.test(path);
-}
+/* title bar buttons from the right, with what their tooltip says */
+const BUTTONS = [
+  ['hide', 'Hide the pane (Ctrl+B)'],
+  ['outline', 'Outline of the shown file'],
+  ['sort', 'Sort by name'],
+  ['imports', "Only the program's imports"],
+];
+
+/* 12 x 12 glyphs of the buttons, around (x, y) */
+const GLYPHS = {
+  hide: (vg, x, y, c) => path(vg, [[x + 2, y - 5], [x - 3, y], [x + 2, y + 5]], c),
+  outline: (vg, x, y, c) => {
+    for(const [dx, dy, w, h] of [[-6, -6, 12, 3], [-6, 0, 3, 2], [-1, 0, 7, 2], [-6, 4, 3, 2], [-1, 4, 7, 2]]) fillRect(vg, x + dx, y + dy, w, h, c);
+  },
+  sort: (vg, x, y, c) => {
+    for(const [dy, w] of [[-5, 5], [-1, 8], [3, 12]]) fillRect(vg, x - 6, y + dy, w, 2, c);
+  },
+  imports: (vg, x, y, c) => path(vg, [[x - 6, y - 5], [x + 6, y - 5], [x + 1.5, y + 0.5], [x + 1.5, y + 6], [x - 1.5, y + 4], [x - 1.5, y + 0.5]], c, true),
+};
 
 export class TreePane {
   #children = new Map(); /* dir -> [{ name, path, dir }] */
@@ -36,7 +52,14 @@ export class TreePane {
   #lastRows = 1;
   #total = 0;
   expanded = new Set();
-  mode = 'all'; /* 'all' | 'imports' */
+  mode = 'imports'; /* 'all' | 'imports' */
+  outline = false;
+  current = null; /* file in the source pane, the one the outline view shows */
+  #shown = 0; /* first row of the last draw */
+  #seek = null; /* path the next draw scrolls to */
+  typed = ''; /* pattern typed into the focused pane, over `filter` */
+  selected = null; /* path of the cursor row */
+  focused = false; /* the pane has the keyboard */
   sorted = true; /* by name (directories first), else listing / import order */
   imports = []; /* source file names of the 'imports' view */
   filter = ''; /* show only files matching this pattern */
@@ -83,6 +106,51 @@ export class TreePane {
     this.imports = files;
     this.#filtered = null;
     this.#trie = null;
+  }
+
+  /* the pattern in effect */
+  get pattern() {
+    return this.typed || this.filter;
+  }
+
+  /* true: only the current file and its directories are listed */
+  get chained() {
+    return this.outline && !!this.current && !this.typed;
+  }
+
+  /** the type-to-filter pattern; dropping it scrolls back to the current file */
+  setTyped(pattern) {
+    this.typed = pattern;
+    this.selected = null; /* the first match */
+    this.#filtered = null;
+    this.#trie = null;
+    this.#scroll = 0;
+    if(!pattern && this.current) this.#seek = resolve(this.current);
+  }
+
+  /* the cursor in `rows`: the selected one, else the first matching file, else the shown file */
+  #cursorIndex(rows) {
+    let i = rows.findIndex(r => r.path == this.selected);
+    if(i < 0 && this.typed) i = rows.findIndex(r => !r.dir);
+    if(i < 0 && this.current) i = rows.findIndex(r => r.path == resolve(this.current));
+    return Math.max(0, i);
+  }
+
+  cursorRow() {
+    const rows = this.rows();
+    return rows[this.#cursorIndex(rows)];
+  }
+
+  moveCursor(n) {
+    const rows = this.rows();
+    const row = rows[Math.max(0, Math.min(rows.length - 1, this.#cursorIndex(rows) + n))];
+    if(row) this.#seek = this.selected = row.path;
+  }
+
+  /** `row` was picked from a filtered tree: what leads to it stays open */
+  keepOpen(row) {
+    this.reveal(row.dir ? `${row.path}/.` : row.path);
+    if(row.dir) this.#collapsed.delete(row.path), this.expanded.add(row.path);
   }
 
   /** type a new filter pattern; Enter applies (empty: show all), Esc keeps the old one */
@@ -155,9 +223,11 @@ export class TreePane {
 
   /** Visible rows, depth first: [{ name, path, dir, depth, open }]. */
   rows() {
+    if(this.chained) return this.#chainRows();
+
     if(this.mode == 'imports') return this.#importRows();
 
-    if(this.filter) return this.#filteredRows();
+    if(this.pattern) return this.#filteredRows();
 
     const rows = [];
     const walk = (dir, depth) => {
@@ -172,6 +242,20 @@ export class TreePane {
     return rows;
   }
 
+  /** the current file under its directories; outside the root they are one row */
+  #chainRows() {
+    const path = resolve(this.current);
+    const own = path.startsWith(this.root + '/');
+    const parts = (own ? relative(this.root, path) : path.slice(1)).split('/');
+    const name = parts.pop();
+    const dirs = own ? parts : parts.length ? [`/${parts.join('/')}`] : [];
+
+    let dir = own ? this.root : '';
+    const rows = dirs.map((part, depth) => ({ name: part, path: (dir = own ? join(dir, part) : part), dir: true, depth, open: true }));
+
+    return [...rows, { name, path, dir: false, depth: rows.length, open: false }];
+  }
+
   /**
    * The imported files as nested { name, path, dirs: Map, files: [] } nodes.
    * Below the working directory there is one node per directory; outside it a
@@ -181,7 +265,7 @@ export class TreePane {
     if(this.#trie) return this.#trie;
 
     const node = (name, path) => ({ name, path, dirs: new Map(), files: [] });
-    const match = this.filter ? matcher(this.filter) : null;
+    const match = this.pattern ? matcher(this.pattern) : null;
     const inside = node('', this.root),
       outside = node('', '');
 
@@ -221,7 +305,7 @@ export class TreePane {
       const entries = [...dirs, ...node.files.map(f => ({ ...f, dir: false }))];
 
       for(const { node: below, ...e } of this.#order(entries)) {
-        const open = e.dir && (!!this.filter || !this.#collapsed.has(e.path));
+        const open = e.dir && (!!this.pattern || !this.#collapsed.has(e.path));
         rows.push({ ...e, depth, open });
         if(open) walk(below, depth + 1);
       }
@@ -233,10 +317,10 @@ export class TreePane {
 
   /** the files matching the filter, under the directories that lead to them (all open) */
   #filteredRows() {
-    const key = `${this.sorted}:${this.filter}`;
+    const key = `${this.sorted}:${this.pattern}`;
     if(this.#filtered?.key == key) return this.#filtered.rows;
 
-    const match = matcher(this.filter);
+    const match = matcher(this.pattern);
     let budget = MAX_WALK;
     const walk = (dir, depth) => {
       const rows = [];
@@ -256,7 +340,8 @@ export class TreePane {
 
   /** Expand or collapse a directory row; forget its cached listing on collapse so a reopen rereads it. */
   toggle(row) {
-    if(!row?.dir) return;
+    if(!row?.dir || this.chained) return;
+    if(this.typed) return this.keepOpen(row);
     if(this.mode == 'imports') return void (this.#collapsed.delete(row.path) || this.#collapsed.add(row.path));
     if(this.expanded.delete(row.path)) this.#children.delete(row.path);
     else this.expanded.add(row.path);
@@ -287,37 +372,35 @@ export class TreePane {
     this.#scroll = Math.max(0, Math.min(Math.max(0, this.#total - this.#lastRows), this.#scroll + n));
   }
 
-  /** the title bar's controls, right aligned: where they are drawn and hit */
+  /** the title bar's buttons, right aligned: where they are drawn and hit */
   headerRects(vg, pane) {
-    let x = pane.x + pane.w - 4;
-    return ['hide', 'imports', 'all', 'sort'].map(id => {
-      const w = textWidth(vg, id == 'hide' ? '‹' : id, undefined, FONT_SIZE - 4) + 8;
-      x -= w;
-      return { id, x, y: pane.y + 4, w, h: metrics.titleH - 8 };
-    });
+    return BUTTONS.map(([id, tip], i) => ({ id, tip, x: pane.x + pane.w - 4 - 22 * (i + 1), y: pane.y + (metrics.titleH - 20) / 2, w: 22, h: 20 }));
   }
 
   drawHeader(app, pane) {
     const { vg, mouse } = app;
+    const on = { outline: this.outline, sort: this.sorted, imports: this.mode == 'imports' };
 
     for(const r of this.headerRects(vg, pane)) {
-      const active = r.id == 'sort' ? this.sorted : r.id == this.mode;
-      if(contains(r, mouse.x, mouse.y)) roundRect(vg, r.x, r.y, r.w, r.h, 4, colors.hover);
-      label(vg, r.x + 4, centerY(r.y, r.h, FONT_SIZE - 4), r.id == 'hide' ? '‹' : r.id, active ? colors.accent : colors.dim, FONT_SIZE - 4);
+      const hover = contains(r, mouse.x, mouse.y);
+      if(hover || on[r.id]) roundRect(vg, r.x, r.y, r.w, r.h, 3, hover ? colors.hover : colors.card);
+      GLYPHS[r.id](vg, r.x + r.w / 2, r.y + r.h / 2, on[r.id] ? colors.accent : colors.dim);
     }
   }
 
   /** Draw the rows into `content`; the file shown in the source pane is highlighted, files with breakpoints get a dot. */
   draw(app, content) {
     const { vg } = app;
-    const { rowH, pad } = metrics;
+    const { listRowH: rowH, listSize: size, pad } = metrics;
 
-    if(this.editing || this.filter) {
-      const h = rowH + 8;
+    const chain = this.chained;
+
+    if(!chain && (this.editing || this.pattern)) {
+      const h = metrics.rowH + 8;
       if(this.editing) this.filterInput.draw(vg, { x: content.x, y: content.y, w: content.w, h }, app.focusedInput == this.filterInput);
       else {
         fillRect(vg, content.x, content.y, content.w, h, colors.titleBg);
-        text(vg, content.x + pad, content.y + 5, `filter: ${this.filter}`, colors.accent);
+        label(vg, content.x + pad, content.y + 6, `filter: ${this.pattern}`, colors.accent, size);
       }
       content = { x: content.x, y: content.y + h, w: content.w, h: content.h - h };
     }
@@ -330,27 +413,41 @@ export class TreePane {
 
     this.#total = rows.length;
     this.#lastRows = visible;
-    this.#scroll = Math.min(this.#scroll, Math.max(0, rows.length - visible));
+    const cursor = this.focused ? this.#cursorIndex(rows) : -1;
+    const sought = this.#seek ? rows.findIndex(r => r.path == this.#seek) : -1;
+    this.#seek = null;
+    if(!chain) {
+      if(sought >= 0 && (sought < this.#scroll || sought >= this.#scroll + visible)) this.#scroll = Math.max(0, sought - (visible >> 1));
+      this.#scroll = Math.min(this.#scroll, Math.max(0, rows.length - visible));
+    }
+    /* the outline view keeps the file itself, the last row, in sight */
+    const scroll = (this.#shown = chain ? Math.max(0, rows.length - visible) : this.#scroll);
 
     vg.Save();
     vg.IntersectScissor(content.x, content.y, content.w, content.h);
 
     let y = content.y + pad;
-    for(let i = this.#scroll; i < rows.length && i < this.#scroll + visible; i++, y += rowH) {
+    for(let i = scroll; i < rows.length && i < scroll + visible; i++, y += rowH) {
       const r = rows[i];
       const x = content.x + pad + r.depth * INDENT;
       const isCurrent = !r.dir && r.path == current;
 
-      if(isCurrent) fillRect(vg, content.x, y, content.w, rowH, colors.currentLine);
+      if(i == cursor) fillRect(vg, content.x, y, content.w, rowH, colors.selection);
+      else if(isCurrent) fillRect(vg, content.x, y, content.w, rowH, colors.selectionIdle);
       else if(contains({ x: content.x, y, w: content.w, h: rowH }, app.mouse.x, app.mouse.y)) fillRect(vg, content.x, y, content.w, rowH, colors.hover);
 
-      if(r.dir) folder(vg, x, y + rowH / 2, r.open, colors.blue);
+      const cy = y + rowH / 2;
+      if(r.dir) (chevron(vg, x + 4, cy, r.open, colors.titleFg), folder(vg, x + ARROW_W, cy, r.open, colors.blue));
+      else fileIcon(vg, x + ARROW_W, cy, colors.titleFg);
       const runnable = r.dir || /\.[cm]?js$/.test(r.name) || this.imports.includes(r.path);
-      label(vg, x + ICON_W, centerY(y, rowH, FONT_SIZE - 2), r.name, isCurrent ? colors.bright : r.dir ? colors.blue : runnable ? colors.text : colors.dim);
+      const at = x + ARROW_W + ICON_W;
+      label(vg, at, centerY(y, rowH, size), fit(vg, r.name, content.x + content.w - 20 - at), i == cursor || isCurrent ? colors.bright : runnable ? colors.text : colors.dim, size);
       if(!r.dir && marked.has(r.path)) circle(vg, content.x + content.w - 16, y + rowH / 2, 4, colors.breakpoint);
     }
 
-    scrollbar(vg, content, rows.length, visible, this.#scroll);
+    if(!rows.length && this.pattern) label(vg, content.x + pad, content.y + pad, 'no match', colors.dim, size);
+
+    scrollbar(vg, content, rows.length, visible, scroll);
     vg.Restore();
   }
 
@@ -358,6 +455,6 @@ export class TreePane {
   rowAt(content, x, y) {
     content = content && this.listRect;
     if(!content || !contains(content, x, y)) return undefined;
-    return this.rows()[this.#scroll + Math.floor((y - content.y - metrics.pad) / metrics.rowH)];
+    return this.rows()[this.#shown + Math.floor((y - content.y - metrics.pad) / metrics.listRowH)];
   }
 }

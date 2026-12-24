@@ -47,6 +47,9 @@ dbg --plain --capture-output -x "$here/out.dbg" "$here/out.js" > "$here/out.1" 2
 grep -q '^from the debuggee' "$here/out.1" && check output-captured ok || check output-captured bad "(see test/out.1, out.2)"
 rm -f "$here/out.dbg" "$here/out.js" "$here/out.1" "$here/out.2"
 
+# the symbol scanner of the outline view
+if timeout 60 qjsm "$here/outline.test.js"; then check outline ok; else check outline bad; fi
+
 # library API
 if timeout 60 qjsm "$here/lib.test.js" "$interp"; then check library ok; else check library bad; fi
 

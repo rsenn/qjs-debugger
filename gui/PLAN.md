@@ -88,10 +88,26 @@ Panes must never await. On every stop the controller builds a
                        the source pane. Ctrl-B or the `<` in its title
                        retracts it to a 14px strip (`>` / click to bring
                        it back), eased over a few frames; the border drags.
-                       The `all` / `imports` labels in its title switch
-                       between the directory tree and a flat list of the
-                       files the program reaches by imports; `sort` toggles
+                       Icon buttons in its title: the funnel switches
+                       between the directory tree and the tree of the
+                       files the program reaches by imports; sort toggles
                        name order (directories first) vs. natural order.
+                       `imports` is the default. `outline` splits the pane:
+                       the shown file and its parent directories above,
+                       the file's symbols below.
+      outline-pane.js  `scope:identifier` list with `functions`, `classes`,
+                       `data` toggles; click jumps, right-click on a
+                       function toggles a breakpoint
+      type-filter.js   a clicked files or outline list takes the keyboard:
+                       typing filters it, directories with matches open
+                       for that time only, unless something in them is
+                       picked; Up/Down move, Enter picks; Esc clears, a click elsewhere leaves
+      match.js         substring or fnmatch patterns; test/outline.test.js
+      outline.js       the symbol scanner (tokenizer and bracket walk, no
+                       imports); test/outline.test.js
+      settings.js      outline on/off and its toggles, stored in
+                       $XDG_CONFIG_HOME/qjs-debugger/gui.json
+                       (web/shim/settings.js: localStorage)
       stack-pane.js    backtrace rows; click selects frame (updates
                        snapshot.frame, source pane follows)
       vars-pane.js     locals/closure/globals sections as an indented tree
