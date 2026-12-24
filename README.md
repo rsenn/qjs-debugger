@@ -27,8 +27,8 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   colors and a click-to-toggle breakpoint gutter, stack pane with frame
   selection, lazily expanded (and cycle-safe) variables tree, a watches
   pane sharing the `display` model, a console with a full gdb command
-  line (completion + history), hover value tooltips, a source tree
-  (all files or import-reachable only), clickable scrollbars, and keyboard shortcuts, shown on the toolbar buttons. Right click in the
+  line (completion + history), hover value tooltips, a files pane
+  with an outline view (below), clickable scrollbars, and keyboard shortcuts, shown on the toolbar buttons. Right click in the
   source view: Run to here, Add watch, Add/Remove breakpoint, with the value
   of the identifier under the pointer on top.
   Right-click in the file tree: expand the branch or everything, collapse all, set a
@@ -36,6 +36,20 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   what `.gitignore` in the working directory lists, or without one paths matching
   `/(\.git\b|\bbuild\/)/`; the menu's "Show ignored files" brings them back.
   Ctrl-F searches the text of the program and all its imported sources (Enter searches, Up/Down select, Enter or a click opens the match, Esc closes).
+- **Files and outline** (GUI and web UI) — the files pane starts with the
+  program's imports; its title bar button switches to all files. The
+  outline button splits the pane: the shown file and its parent
+  directories above, its `scope:identifier` symbols below (in source
+  order), with toggles for functions (on by default), classes and data
+  (without variables declared inside functions). A click on a symbol goes
+  to its line. The outline view and the toggles are kept across sessions
+  (`$XDG_CONFIG_HOME/qjs-debugger/gui.json`; in the browser,
+  `localStorage`).
+  After a click into either list, typing filters it: a substring, or an
+  fnmatch pattern (`*`, `?`, `[a-z]`) of the last path parts of a file
+  name (`scope:identifier` parts of a symbol); an upper-case letter makes
+  it case-sensitive. Up/Down and Enter pick a match, Esc clears the
+  pattern, a second Esc gives the keyboard back.
 - **Transport-agnostic** — `AsyncSocket` from qjs-modules' `sockets`
   (default) or lws raw TCP streams from qjs-lws (`-t lws`); in both
   directions: the debugger listens and the engine connects out
