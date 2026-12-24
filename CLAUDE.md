@@ -25,7 +25,7 @@ cmake --build build/native -j$(nproc)
 cmake --install build/native
 ```
 
-This directory's `CMakeLists.txt` just installs the JS files: `qjs-debugger.js` → `bin/qjs-debugger` (+ `qjsm-debugger` symlink), the support modules (`debugger.js`, `codec.js`, `session.js`, `engine-connection.js`, `transport.js`, `server-adapter.js`, `vscode-dap.js`, `connector-lws.js`) → `bin/`, `gui/*.js` → `bin/gui/`, the NanoVG web UI (`web/`, plus qjs-nanovg's `web/nanovg*`) → `bin/web/`, and the DOM browser client (`examples/browser/index.html`, `ide.js`) → `bin/examples/browser/`. Adding a new support module or GUI pane means adding it to the relevant `install(FILES …)` list here too.
+This directory's `CMakeLists.txt` just installs the JS files. Only the main script goes to `bin/`: `qjs-debugger.js` → `bin/qjs-debugger` (+ `qjsm-debugger` symlink), with its relative imports rewritten at install time to point into `lib/qjs-debugger/`. Everything else goes to `lib/qjs-debugger/`: the support modules (`attach.js`, `debugger.js`, `codec.js`, `session.js`, `engine-connection.js`, `transport.js`, `server-adapter.js`, `vscode-dap.js`, `connector-lws.js`, `connector-qjsnet.js`, `client.js`), `gui/*.js` → `gui/`, the NanoVG web UI (`web/`, plus qjs-nanovg's `web/nanovg*` → `web/nanovg/`) and the DOM browser client (`examples/browser/index.html`, `ide.js`). `lib/quickjs/qjs-debugger.js` is generated to re-export `debugger.js` for `import 'qjs-debugger'`. Adding a new support module or GUI pane means adding it to the relevant `install(FILES …)` list here too.
 
 Running:
 ```
