@@ -1,0 +1,19 @@
+break stepcond.js:6
+run
+break stepcond.js:2 if x > 99
+next
+next
+break stepcond.js:9 if a > 99
+next
+next
+break stepcond.js:6
+delete
+break stepcond.js:6
+run
+break stepcond.js:2 if x > 99
+step
+next
+break stepcond.js:7 if a > 99
+finish
+next
+continue

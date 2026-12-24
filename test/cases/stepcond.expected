@@ -1,0 +1,43 @@
+(qjs-dbg) break stepcond.js:6
+Breakpoint 1 at stepcond.js:6
+(qjs-dbg) run
+Starting program: qjsm stepcond.js
+Breakpoint 1, main () at stepcond.js:6
+6	  let a = twice(1);
+(qjs-dbg) break stepcond.js:2 if x > 99
+Breakpoint 2 at stepcond.js:2 if x > 99
+(qjs-dbg) next
+7	  let b = twice(a);
+(qjs-dbg) next
+8	  a += b;
+(qjs-dbg) break stepcond.js:9 if a > 99
+Breakpoint 3 at stepcond.js:9 if a > 99
+(qjs-dbg) next
+9	  b += a;
+(qjs-dbg) next
+10	  console.log(a, b);
+(qjs-dbg) break stepcond.js:6
+Breakpoint 4 at stepcond.js:6
+(qjs-dbg) delete
+(qjs-dbg) break stepcond.js:6
+Breakpoint 5 at stepcond.js:6
+(qjs-dbg) run
+[Inferior (process N) killed]
+Starting program: qjsm stepcond.js
+Breakpoint 5, main () at stepcond.js:6
+6	  let a = twice(1);
+(qjs-dbg) break stepcond.js:2 if x > 99
+Breakpoint 6 at stepcond.js:2 if x > 99
+(qjs-dbg) step
+1	function twice(x) {
+(qjs-dbg) next
+2	  const y = x * 2;
+(qjs-dbg) break stepcond.js:7 if a > 99
+Breakpoint 7 at stepcond.js:7 if a > 99
+(qjs-dbg) finish
+6	  let a = twice(1);
+(qjs-dbg) next
+7	  let b = twice(a);
+(qjs-dbg) continue
+6 10
+[Inferior (process N) exited normally]

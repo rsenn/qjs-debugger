@@ -741,6 +741,9 @@ export class Debugger {
    */
   async #nextStop(command, arrived = null) {
     const stepping = command != 'continue';
+    const request = command;
+    const from = { depth: this.stack.length, file: this.stack[0]?.filename, line: this.stack[0]?.line };
+    let resumed = false; /* the engine's step is one of ours, after such a breakpoint */
 
     for(;;) {
       /* engine watches report by themselves, the others are checked after every statement */
@@ -773,15 +776,32 @@ export class Debugger {
             else hold = true;
           }
         if(!hold) {
-          command = 'continue';
-          continue;
+          /* the engine dropped the step when it hit the breakpoint */
+          command = stepping ? this.#resumeStep(request, from) : 'continue';
+          resumed = true;
+          if(command) continue;
+          return { ev: { ...ev, reason: 'step' }, watch: null };
         }
       } else if(watching && !stepping && /^step/i.test(ev.reason ?? '')) {
         continue; /* an internal single-step of a watched continue */
-      }
+      } else if(resumed && /^step/i.test(ev.reason ?? '') && (command = this.#resumeStep(request, from))) continue;
 
       return { ev, watch: null };
     }
+  }
+
+  /* how to go on with the step `request`, begun at `from`, from a breakpoint that does not hold; null: it has arrived */
+  #resumeStep(request, from) {
+    const depth = this.stack.length,
+      f = this.stack[0];
+
+    if(depth < from.depth) return null;
+    if(request == 'stepOut') return 'stepOut';
+
+    /* 'next' inside a call: back out of it first */
+    if(request == 'next' && depth > from.depth) return 'stepOut';
+
+    return depth == from.depth && f.filename == from.file && f.line == from.line ? request : null;
   }
 
   /** resume with `command` and report the next stop or exit; returns its record (null if nothing runs) */

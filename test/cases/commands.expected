@@ -26,25 +26,26 @@ New value = 103
 sum () at g.js:3
 3	  for(let i = 1; i <= n; i++) {
 (qjs-dbg) next
+4	    s += i;
+(qjs-dbg) echo -- until --\n
+-- until --
+(qjs-dbg) until
 
 Watchpoint 3: s
 
 Old value = 103
 New value = 107
-sum () at g.js:6
+sum () at g.js:3
+3	  for(let i = 1; i <= n; i++) {
+(qjs-dbg) until
+Temporary breakpoint 2, sum () at g.js:6
 6	  return s;
-(qjs-dbg) echo -- until --\n
--- until --
-(qjs-dbg) until
-11	console.log(sum(4));
-(qjs-dbg) until
-107
-13	  boom();
 (qjs-dbg) info source
 Current source file is g.js
 Contains 18 lines.
 Program: g.js
 (qjs-dbg) continue
+107
 caught
 end
 [Inferior (process N) exited normally]
