@@ -4,8 +4,8 @@
  */
 
 import { basename } from 'path';
-import { colors, FONT_SIZE, metrics } from './theme.js';
-import { fillRect, text } from './widgets.js';
+import { colors, metrics } from './theme.js';
+import { contains, ellipsis, fillRect, roundRect, text } from './widgets.js';
 
 export class StackPane {
   draw(app, rect) {
@@ -26,9 +26,15 @@ export class StackPane {
       const f = dbg.stack[i];
       const selected = i == dbg.currentFrame;
 
-      if(selected) fillRect(vg, rect.x, y - 1, rect.w, rowH, colors.currentLine);
+      if(selected) {
+        fillRect(vg, rect.x, y, rect.w, rowH, colors.currentLine);
+        fillRect(vg, rect.x, y, 3, rowH, colors.currentBar);
+      } else if(contains({ x: rect.x, y, w: rect.w, h: rowH }, app.mouse.x, app.mouse.y)) roundRect(vg, rect.x + 4, y, rect.w - 8, rowH, 4, colors.hover);
 
-      text(vg, rect.x + pad, y, `#${f.id ?? i}  ${f.name ?? '??'} () at ${basename(f.filename ?? '??')}:${f.line ?? '?'}`, selected ? colors.text : colors.dim);
+      const name = `#${f.id ?? i}  ${f.name ?? '??'} ()`;
+      text(vg, rect.x + pad + 2, y + 3, name, selected ? colors.bright : colors.text);
+      const x = rect.x + pad + 2 + Math.round((name.length + 2) * metrics.charW);
+      text(vg, x, y + 3, ellipsis(`${basename(f.filename ?? '??')}:${f.line ?? '?'}`, rect.x + rect.w - x - pad), colors.dim);
     }
 
     vg.Restore();

@@ -14,7 +14,7 @@ install(
   CODE "file(READ \"${CMAKE_CURRENT_SOURCE_DIR}/qjs-debugger.js\" _src)
 string(REPLACE \"from './\" \"from '../${QJS_DEBUGGER_LIBDIR}/\" _src \"\${_src}\")
 string(REPLACE \"import('./\" \"import('../${QJS_DEBUGGER_LIBDIR}/\" _src \"\${_src}\")
-string(REPLACE \"process.argv[1] ?? '.'), 'examples'\" \"process.argv[1] ?? '.'), '..', '${QJS_DEBUGGER_LIBDIR}', 'examples'\" _src \"\${_src}\")
+string(REPLACE \"scriptDir = dirname(process.argv[1] ?? '.')\" \"scriptDir = join(dirname(process.argv[1] ?? '.'), '..', '${QJS_DEBUGGER_LIBDIR}')\" _src \"\${_src}\")
 file(WRITE \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/qjs-debugger\" \"\${_src}\")
 file(CHMOD \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/qjs-debugger\" PERMISSIONS OWNER_EXECUTE OWNER_WRITE OWNER_READ GROUP_EXECUTE GROUP_READ WORLD_EXECUTE WORLD_READ)
 message(\"Installed '\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/qjs-debugger'\")
@@ -39,6 +39,20 @@ install(FILES gui/main.js gui/theme.js gui/widgets.js gui/toolbar.js gui/source-
 # server mode's browser UI, served statically at path 'examples/browser'
 # relative to the library directory
 install(FILES examples/browser/index.html examples/browser/ide.js DESTINATION ${QJS_DEBUGGER_LIBDIR}/examples/browser)
+
+# the NanoVG web UI: the gui/ panes in the browser, on qjs-nanovg's wasm build.
+# Without that build server mode serves the DOM UI above.
+install(FILES web/index.html web/app.js web/remote-debugger.js DESTINATION ${QJS_DEBUGGER_LIBDIR}/web)
+install(FILES web/shim/host.js web/shim/glfw.js web/shim/path.js web/shim/fs.js web/shim/os.js web/shim/std.js web/shim/repl.js
+        DESTINATION ${QJS_DEBUGGER_LIBDIR}/web/shim)
+
+set(QJS_NANOVG_WEB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../qjs-nanovg/web" CACHE PATH "qjs-nanovg's web/ directory")
+if(EXISTS "${QJS_NANOVG_WEB_DIR}/nanovg-web.wasm")
+  install(FILES ${QJS_NANOVG_WEB_DIR}/nanovg.js ${QJS_NANOVG_WEB_DIR}/nanovg-web.js ${QJS_NANOVG_WEB_DIR}/nanovg-web.wasm
+          DESTINATION ${QJS_DEBUGGER_LIBDIR}/web/nanovg)
+else()
+  message(STATUS "no NanoVG web build in ${QJS_NANOVG_WEB_DIR}: server mode will have the DOM UI only")
+endif()
 
 # VS Code extension package (qjs-debugger-<version>.vsix), built on demand via
 # `cmake --build build/native --target vsix` (or `ninja vsix`). Requires

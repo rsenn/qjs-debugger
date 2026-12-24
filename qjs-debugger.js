@@ -252,6 +252,11 @@ function StartREPL(dbg) {
  *  server mode — HTTP/WebSocket server (qjs-lws), N clients : 1 engine *
  * ------------------------------------------------------------------ */
 
+const isFile = path => {
+  const [st, err] = osStat(path);
+  return !err && (st.mode & 0o170000) == 0o100000;
+};
+
 /**
  * Serve the debug protocol over WebSockets so any number of browser/REPL
  * clients can share one running engine (see server-adapter.js). dbg is
@@ -306,12 +311,48 @@ async function StartServer(dbg, { port = 8998 } = {}) {
      is published after each command so the clients' gutters follow it */
   dbg.print = (...args) => adapter.broadcast({ type: 'console', text: args.join(' ') });
   dbg.printRaw = () => {};
-  dbg.completion = false;
   dbg.echoDisplays = true;
 
-  const publishBreakpoints = () => adapter.broadcast({ type: 'event', event: { type: 'breakpoints', breakpoints: dbg.breakpoints.map(Debugger.breakpointRecord), program: dbg.program, sources: dbg.sourceFiles() } });
+  /* the whole model state, for clients that mirror it: after each command, on
+     each change, and when a client asks with an empty command line */
+  let running = false,
+    stopSeq = 0;
+  const cwd = () => resolve(dbg.cwd ?? getcwd()[0]);
+  const gitignore = () => {
+    try {
+      return readFileSync(join(cwd(), '.gitignore'), 'utf-8');
+    } catch(e) {
+      return null;
+    }
+  };
 
-  adapter.oncommand = async (port, line) => {
+  const publishBreakpoints = () =>
+    adapter.broadcast({
+      type: 'event',
+      event: {
+        type: 'breakpoints',
+        breakpoints: dbg.breakpoints.map(Debugger.breakpointRecord),
+        program: dbg.program,
+        sources: dbg.sourceFiles(),
+        cwd: cwd(),
+        gitignore: gitignore(),
+        state: !dbg.child || !dbg.session ? 'exited' : running || !dbg.stack.length ? 'running' : 'stopped',
+        stopSeq,
+        exited: dbg.lastStop?.type == 'exited',
+        reason: dbg.lastStop?.reason ?? null,
+        stack: dbg.stack,
+        currentFrame: dbg.currentFrame,
+        displays: dbg.displays,
+      },
+    });
+
+  dbg.onEvent = kind => {
+    running = kind == 'running';
+    if(kind == 'stopped') stopSeq++;
+    publishBreakpoints();
+  };
+
+  adapter.oncommand = async (port, line, seq) => {
     if(line.trim()) {
       try {
         await dbg.execute(line.trim());
@@ -320,7 +361,10 @@ async function StartServer(dbg, { port = 8998 } = {}) {
       }
     }
     publishBreakpoints();
+    if(seq) port.sendMessage({ type: 'done', seq });
   };
+
+  adapter.oncomplete = (port, { line, cursor, seq }) => port.sendMessage({ type: 'done', seq, body: dbg.getCompletions(String(line), cursor | 0) });
 
   const attach = connection => {
     const session = adapter.attachEngine(connection);
@@ -328,7 +372,13 @@ async function StartServer(dbg, { port = 8998 } = {}) {
   };
 
   const browserConnector = LWSConnector(adapter, { mode: 'browser', name: 'browser' });
-  const demoDir = join(dirname(process.argv[1] ?? '.'), 'examples', 'browser');
+  const scriptDir = dirname(process.argv[1] ?? '.');
+  const demoDir = join(scriptDir, 'examples', 'browser');
+  const webDir = join(scriptDir, 'web');
+
+  /* the NanoVG web UI needs qjs-nanovg's wasm build; without it '/' is the DOM UI */
+  const nanovgDir = [getenv('QJS_DEBUGGER_NANOVG'), join(webDir, 'nanovg'), join(scriptDir, '..', 'qjs-nanovg', 'web')].find(dir => dir && ['nanovg.js', 'nanovg-web.js', 'nanovg-web.wasm'].every(f => isFile(join(dir, f))));
+  if(!nanovgDir) stdout.puts('[server] no NanoVG web build (qjs-nanovg/web, or QJS_DEBUGGER_NANOVG): serving the DOM UI\n');
 
   /* GET /source?path=<abs>, for stack frames outside demoDir (our targets
      are always given as absolute paths) — same as qjs-lws's own
@@ -363,6 +413,27 @@ async function StartServer(dbg, { port = 8998 } = {}) {
     wsi.write(content, LWS_WRITE_HTTP_FINAL);
   }
 
+  /* GET /font?name=mono|ui: the fonts of gui/theme.js, for the web UI */
+  function serveFont(wsi) {
+    const ui = /(?:^|&)name=ui(?:&|$)/.test(wsi.headers?.['uri-args'] ?? '');
+    const paths = ui
+      ? ['/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/TTF/DejaVuSans.ttf']
+      : ['/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf', '/usr/share/fonts/TTF/DejaVuSansMono.ttf'];
+    const path = paths.find(isFile);
+
+    if(!path) {
+      wsi.respond(404, { 'content-type': 'text/plain' });
+      wsi.write('no font\n', LWS_WRITE_HTTP_FINAL);
+      return;
+    }
+
+    /* wsi.write takes an ArrayBuffer, readFileSync may give a view on one */
+    let data = readFileSync(path);
+    if(ArrayBuffer.isView(data)) data = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    wsi.respond(200, { 'content-type': 'font/ttf' }, data.byteLength);
+    wsi.write(data, LWS_WRITE_HTTP_FINAL);
+  }
+
   /* GET /tree[?path=<dir>]: one directory of the source tree as JSON,
      { root, path, entries: [{ name, dir }] } in readdir order. The tree is the
      debuggee's working directory; anything outside it is refused. */
@@ -392,7 +463,15 @@ async function StartServer(dbg, { port = 8998 } = {}) {
     { mountpoint: '/tree', protocol: 'tree', originProtocol: LWSMPRO_CALLBACK },
     { mountpoint: '/debug', protocol: 'browser', originProtocol: LWSMPRO_NO_MOUNT },
     { mountpoint: '/source', protocol: 'source', originProtocol: LWSMPRO_CALLBACK },
-    { mountpoint: '/', origin: demoDir, def: 'index.html', originProtocol: LWSMPRO_FILE, protocol: 'http' },
+    { mountpoint: '/font', protocol: 'font', originProtocol: LWSMPRO_CALLBACK },
+    ...(nanovgDir
+      ? [
+          { mountpoint: '/classic', origin: demoDir, def: 'index.html', originProtocol: LWSMPRO_FILE, protocol: 'http' },
+          { mountpoint: '/gui', origin: join(scriptDir, 'gui'), originProtocol: LWSMPRO_FILE, protocol: 'http' },
+          { mountpoint: '/nanovg', origin: nanovgDir, originProtocol: LWSMPRO_FILE, protocol: 'http' },
+          { mountpoint: '/', origin: webDir, def: 'index.html', originProtocol: LWSMPRO_FILE, protocol: 'http' },
+        ]
+      : [{ mountpoint: '/', origin: demoDir, def: 'index.html', originProtocol: LWSMPRO_FILE, protocol: 'http' }]),
   ];
   const protocols = [
     LWSConnector(adapter, { mode: 'json', name: 'debugger' }),
@@ -400,6 +479,7 @@ async function StartServer(dbg, { port = 8998 } = {}) {
     { name: 'http' },
     { name: 'source', onHttp: serveSource },
     { name: 'tree', onHttp: serveTree },
+    { name: 'font', onHttp: serveFont },
     browserConnector,
   ];
 

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qjs-debugger</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #18181b; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #message { position: fixed; top: 40%; width: 100%; text-align: center; color: #d1d5db; font: 14px system-ui, sans-serif; white-space: pre-wrap; }
+</style>
+<!-- the panes of gui/ run unchanged: the modules they import are stand-ins here -->
+<script type="importmap">
+{
+  "imports": {
+    "nanovg": "/nanovg/nanovg.js",
+    "glfw": "/shim/glfw.js",
+    "path": "/shim/path.js",
+    "fs": "/shim/fs.js",
+    "repl": "/shim/repl.js",
+    "os": "/shim/os.js",
+    "std": "/shim/std.js"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="message">Connecting…</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

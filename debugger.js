@@ -248,6 +248,7 @@ export class Debugger {
     next: ['cmdNext', 'next -- step over (n)', true],
     step: ['cmdStep', 'step -- step into (s)', true],
     finish: ['cmdFinish', 'finish -- step out of current function(fin)', true],
+    advance: ['cmdAdvance', 'advance LOCATION -- run to LOCATION (starting the program if needed)', false],
     until: ['cmdUntil', 'until [LOCATION] -- run to LOCATION, or to a line past the current one', true],
     backtrace: ['cmdBacktrace', 'backtrace -- print call stack (bt, where)', false],
     frame: ['cmdFrame', 'frame [NUM] -- select stack frame (f)', false],
@@ -1197,6 +1198,26 @@ export class Debugger {
       const f = this.stack[0];
       if(/^step/i.test(stop.ev.reason ?? '') && !stop.watch && this.stack.length == depth && f.filename == start.filename && f.line <= start.line) continue;
       return this.#onStopped(stop.ev, stop.watch);
+    }
+  }
+
+  /**
+   * advance: run to LOCATION, starting the program when it is not running. The
+   * breakpoint it needs is removed again however the program stops.
+   */
+  async cmdAdvance(spec) {
+    if(!spec) {
+      this.#fail('Argument required (a location).');
+      return;
+    }
+
+    const bp = this.tbreak(spec);
+    if(!bp) return;
+
+    try {
+      return await (this.session ? this.cmdContinue() : this.cmdRun(''));
+    } finally {
+      if(this.breakpoints.some(b => b.num == bp.num)) this.cmdDelete(String(bp.num));
     }
   }
 

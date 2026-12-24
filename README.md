@@ -135,25 +135,28 @@ waiting by an earlier attempt is reused, no signal is sent. Breakpoints and
 steps only take effect in functions entered after the attach: a frame that is
 already running keeps its non-debug dispatch.
 
-`server` mode serves qjs-lws's
-[examples/debugger](https://github.com/rsenn/qjs-lws) browser UI
-(copied to `examples/browser/`) — no separate server needed, and no
-changes to `index.html`/`ide.js`. HTTP, WS and the engine's own TCP
-connection all share the one port:
+`server` mode serves a browser UI on the same port as the WebSocket and the
+engine's own TCP connection:
 
     qjs-debugger -m server script.js
     # then open http://localhost:8998/ (default port)
 
-The page has a source tree on the left (Ctrl-B retracts it, the border drags):
-`all` lists the debuggee's working directory, fetched a directory at a time
-from `GET /tree[?path=DIR]` (JSON `{ root, path, entries: [{ name, dir }] }`,
-refused outside the working directory), `imports` only the files reachable by
-imports; `sort` toggles name order.
+The page is the GUI: the panes of `gui/`, drawn by qjs-nanovg's WebAssembly
+build of NanoVG, with the same mouse and keyboard controls as `-m gui`. The
+server holds the debugger; the page mirrors its state, so several pages (and
+reloads) show the same session. Run, Start and Kill are disabled there: the
+server starts the program. It needs `nanovg.js`, `nanovg-web.js` and
+`nanovg-web.wasm`, looked up in `$QJS_DEBUGGER_NANOVG`, `web/nanovg/` (where
+`cmake --install` puts them) and `../qjs-nanovg/web/`.
 
-The source gutter: click toggles a breakpoint, Shift-click edits its condition on
-the command line, Ctrl/Cmd-click toggles a tracepoint (hollow blue square; it
-prints and keeps running), Ctrl/Cmd+Shift-click prefills `trace FILE:LINE -- `
-so you can add a message with `{expr}` values.
+The older DOM UI is at `/classic/` (and at `/` when there is no NanoVG web
+build). There the source gutter differs: Shift-click edits a breakpoint's
+condition on the command line, Ctrl/Cmd-click toggles a tracepoint,
+Ctrl/Cmd+Shift-click prefills `trace FILE:LINE -- `.
+
+Both list files from `GET /tree[?path=DIR]` (JSON
+`{ root, path, entries: [{ name, dir }] }`, refused outside the working
+directory).
 
 The debuggee writes its stdout/stderr straight to the terminal the debugger was
 started from. `--capture-output` routes them through the debugger instead (GUI

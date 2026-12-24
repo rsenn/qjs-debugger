@@ -3,7 +3,7 @@
  * messages. This pane is the sink behind dbg.print/printRaw in GUI mode.
  */
 
-import { colors, FONT_SIZE, metrics } from './theme.js';
+import { colors, metrics } from './theme.js';
 import { scrollbar, text } from './widgets.js';
 
 const MAX_LINES = 1000;
@@ -40,6 +40,12 @@ export class ConsolePane {
     this.#scroll = 0;
   }
 
+  clear() {
+    this.#lines = [];
+    this.#partial = '';
+    this.#scroll = 0;
+  }
+
   scrollBy(n) {
     const max = Math.max(0, this.#lines.length - 1);
     this.#scroll = Math.max(0, Math.min(max, this.#scroll + n));
@@ -69,7 +75,7 @@ export class ConsolePane {
     vg.IntersectScissor(rect.x, rect.y, rect.w, rect.h);
 
     let y = rect.y + pad;
-    for(let i = start; i < end; i++, y += rowH) text(vg, rect.x + pad, y, all[i]);
+    for(let i = start; i < end; i++, y += rowH) text(vg, rect.x + pad + 4, y, all[i], all[i].startsWith('(') ? colors.blue : colors.text);
 
     scrollbar(vg, rect, all.length, rows, start);
 

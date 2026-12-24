@@ -7,7 +7,7 @@
  */
 
 import { colors, FONT_SIZE, metrics, syntax } from './theme.js';
-import { fillRect, strokeRect, text } from './widgets.js';
+import { fillRect, roundRect, text } from './widgets.js';
 
 export class CommandLine {
   text = '';
@@ -17,7 +17,8 @@ export class CommandLine {
   #saved = '';
 
   /** Reusable input: the console prompt by default, custom submit/complete for other panes. */
-  constructor({ prompt = '(qjs-dbg) ', onSubmit, complete, boxed = false } = {}) {
+  constructor({ prompt = '(qjs-dbg) ', onSubmit, complete, boxed = false, placeholder = '' } = {}) {
+    this.placeholder = placeholder; /* shown while empty */
     this.boxed = boxed; /* draw as an inset light edit box */
     this.prompt = prompt;
     this.onSubmit = onSubmit ?? ((app, line) => app.submitCommand(line));
@@ -94,25 +95,33 @@ export class CommandLine {
         return true;
 
       case KEYS.TAB: {
+        /* a remote model answers with a promise: apply it if nothing was typed meanwhile */
+        const before = this.text;
         const res = this.complete(app, this.text, this.cursor);
-        const tab = res?.tab ?? [];
-        if(!tab.length) return true;
 
-        /* insert the chars shared by all candidates (repl semantics) */
-        let len = tab[0].length;
-        for(let i = 1; i < tab.length; i++) {
-          let j = 0;
-          while(j < len && tab[i][j] == tab[0][j]) j++;
-          len = j;
-        }
-
-        if(len > res.pos) this.insert(tab[0].slice(res.pos, len));
-        else if(tab.length > 1) app.console.push(tab.join('  '));
+        if(typeof res?.then == 'function') res.then(r => this.text == before && this.#completeWith(app, r));
+        else this.#completeWith(app, res);
         return true;
       }
     }
 
     return false;
+  }
+
+  /** insert the chars shared by all candidates (repl semantics), or list them */
+  #completeWith(app, res) {
+    const tab = res?.tab ?? [];
+    if(!tab.length) return;
+
+    let len = tab[0].length;
+    for(let i = 1; i < tab.length; i++) {
+      let j = 0;
+      while(j < len && tab[i][j] == tab[0][j]) j++;
+      len = j;
+    }
+
+    if(len > res.pos) this.insert(tab[0].slice(res.pos, len));
+    else if(tab.length > 1) app.console.push(tab.join('  '));
   }
 
   draw(vg, rect, focused = true) {
@@ -122,22 +131,18 @@ export class CommandLine {
       : { bg: colors.titleBg, text: colors.text, prompt: colors.accent, dim: colors.dim, cursor: colors.border, under: colors.bg };
 
     if(this.boxed) {
-      /* a light field sunk into the pane: dark top and left edge */
-      const x = rect.x + 3,
-        by = rect.y + 2,
-        w = rect.w - 6,
-        h = rect.h - 4;
-      fillRect(vg, rect.x, rect.y, rect.w, rect.h, colors.panel);
-      fillRect(vg, x, by, w, h, c.bg);
-      strokeRect(vg, x, by, w, h, focused ? colors.accent : colors.border);
-      fillRect(vg, x + 1, by + 1, w - 2, 1, colors.editShadow);
-      fillRect(vg, x + 1, by + 1, 1, h - 2, colors.editShadow);
+      /* a light field sunk into the pane */
+      fillRect(vg, rect.x, rect.y, rect.w, rect.h, colors.sidebar);
+      roundRect(vg, rect.x + 4, rect.y + 2, rect.w - 8, rect.h - 4, 6, c.bg, focused ? colors.accent : colors.border);
+      fillRect(vg, rect.x + 8, rect.y + 3, rect.w - 16, 1, colors.editShadow);
     } else fillRect(vg, rect.x, rect.y, rect.w, rect.h, c.bg);
 
     const y = rect.y + Math.floor((rect.h - FONT_SIZE) / 2) + 1;
-    text(vg, rect.x + pad, y, this.prompt, focused ? c.prompt : c.dim);
+    text(vg, rect.x + pad + 2, y, this.prompt, focused ? c.prompt : c.dim);
 
-    const tx = rect.x + pad + Math.round(this.prompt.length * charW);
+    const tx = rect.x + pad + 2 + Math.round(this.prompt.length * charW);
+    const room = Math.floor((rect.x + rect.w - tx - pad) / charW);
+    if(!this.text && this.placeholder) text(vg, tx + (focused ? Math.ceil(charW) + 4 : 0), y, this.placeholder.slice(0, Math.max(0, room - 1)), c.dim);
     text(vg, tx, y, this.text, c.text);
 
     if(!focused) return;

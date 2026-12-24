@@ -6,10 +6,10 @@
  * the bottom (app.watchInput) adds one.
  */
 
-import { colors, FONT_SIZE, metrics, syntax } from './theme.js';
-import { scrollbar, text } from './widgets.js';
+import { colors, metrics } from './theme.js';
+import { contains, ellipsis, roundRect, scrollbar, text } from './widgets.js';
 
-export const INPUT_H = () => metrics.rowH + 10; /* boxed edit line, also the console's */
+export const INPUT_H = () => metrics.rowH + 14; /* boxed edit line, also the console's */
 
 export class WatchPane {
   #scroll = 0;
@@ -61,16 +61,17 @@ export class WatchPane {
       let y = list.y + pad;
       for(let i = this.#scroll; i < this.#rows.length && i < this.#scroll + rows; i++, y += rowH) {
         const r = this.#rows[i];
+        const row = { x: list.x + 4, y, w: list.w - 8, h: rowH };
         let x = list.x + pad;
 
-        text(vg, x, y, 'x', colors.breakpoint);
+        if(contains(row, app.mouse.x, app.mouse.y)) roundRect(vg, row.x, row.y, row.w, row.h, 4, colors.hover);
+        text(vg, x, y + 3, '×', colors.red);
         x += Math.round(2 * charW);
 
-        const label = `${r.num}: ${r.expr}`;
-        text(vg, x, y, label, syntax.identifier);
-        x += Math.round((label.length + 1) * charW);
+        text(vg, x, y + 3, `${r.expr}:`, colors.varName);
+        x += Math.round((r.expr.length + 2) * charW);
 
-        if(r.value != undefined) text(vg, x, y, `= ${r.value}`, colors.text);
+        if(r.value != undefined) text(vg, x, y + 3, ellipsis(String(r.value).replace(/\s+/g, ' '), list.x + list.w - x - pad), colors.valObject);
       }
 
       scrollbar(vg, list, this.#rows.length, this.#lastRows, this.#scroll);

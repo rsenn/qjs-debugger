@@ -28,7 +28,8 @@ export class DebuggerServerAdapter {
   session = null; /* DebugSession over the engine connection */
   child = null; /* spawned interpreter, if we launched it */
 
-  oncommand = null; /* async (port, line) => {} — runs one command line (the Debugger's interpreter) */
+  oncommand = null; /* async (port, line, seq) => {} — runs one command line (the Debugger's interpreter) */
+  oncomplete = null; /* (port, { line, cursor, seq }) => {} — tab completion of a command line */
   onstatus = msg => console.log('DebuggerServerAdapter:', msg);
 
   /**
@@ -207,8 +208,12 @@ export class DebuggerServerAdapter {
 
       /* ---- a gdb-style command line, run by the host's interpreter ---- */
       case 'command':
-        if(this.oncommand) await this.oncommand(port, String(msg.line ?? ''));
+        if(this.oncommand) await this.oncommand(port, String(msg.line ?? ''), msg.seq);
         else port.sendMessage({ type: 'error', command: 'command', message: 'no command interpreter' });
+        break;
+
+      case 'complete':
+        this.oncomplete?.(port, msg);
         break;
 
       /* ---- seq-less engine messages: pass through verbatim ---- */

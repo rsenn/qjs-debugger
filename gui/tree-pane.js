@@ -14,8 +14,8 @@ import { readdirSync } from 'fs';
 import { isDirectory, join, relative, resolve } from 'path';
 import { CommandLine } from './command-line.js';
 import { ignoreRules } from './ignore.js';
-import { colors, metrics, syntax } from './theme.js';
-import { contains, fillRect, scrollbar, text } from './widgets.js';
+import { colors, FONT_SIZE, metrics } from './theme.js';
+import { centerY, chevron, circle, contains, fillRect, label, roundRect, scrollbar, text, textWidth } from './widgets.js';
 
 const HIDDEN = new Set(['node_modules']);
 const MAX_WALK = 5000; /* entries visited by 'expand all' and the filter */
@@ -25,7 +25,6 @@ function matcher(pattern) {
   const flags = pattern == pattern.toLowerCase() ? 'i' : '';
   const source = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   const re = /[*?]/.test(pattern) ? new RegExp(`(^|/)${source.replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`, flags) : new RegExp(source, flags);
- console.log('matcher', re);
   return path => re.test(path);
 }
 
@@ -286,17 +285,37 @@ export class TreePane {
     this.#scroll = Math.max(0, Math.min(Math.max(0, this.#total - this.#lastRows), this.#scroll + n));
   }
 
+  /** the title bar's controls, right aligned: where they are drawn and hit */
+  headerRects(vg, pane) {
+    let x = pane.x + pane.w - 4;
+    return ['hide', 'imports', 'all', 'sort'].map(id => {
+      const w = textWidth(vg, id == 'hide' ? '‹' : id, undefined, FONT_SIZE - 4) + 8;
+      x -= w;
+      return { id, x, y: pane.y + 4, w, h: metrics.titleH - 8 };
+    });
+  }
+
+  drawHeader(app, pane) {
+    const { vg, mouse } = app;
+
+    for(const r of this.headerRects(vg, pane)) {
+      const active = r.id == 'sort' ? this.sorted : r.id == this.mode;
+      if(contains(r, mouse.x, mouse.y)) roundRect(vg, r.x, r.y, r.w, r.h, 4, colors.hover);
+      label(vg, r.x + 4, centerY(r.y, r.h, FONT_SIZE - 4), r.id == 'hide' ? '‹' : r.id, active ? colors.accent : colors.dim, FONT_SIZE - 4);
+    }
+  }
+
   /** Draw the rows into `content`; the file shown in the source pane is highlighted, files with breakpoints get a dot. */
   draw(app, content) {
     const { vg } = app;
     const { rowH, pad, charW } = metrics;
 
     if(this.editing || this.filter) {
-      const h = rowH + 4;
+      const h = rowH + 8;
       if(this.editing) this.filterInput.draw(vg, { x: content.x, y: content.y, w: content.w, h }, app.focusedInput == this.filterInput);
       else {
         fillRect(vg, content.x, content.y, content.w, h, colors.titleBg);
-        text(vg, content.x + pad, content.y + 3, `filter: ${this.filter}`, colors.accent);
+        text(vg, content.x + pad, content.y + 5, `filter: ${this.filter}`, colors.accent);
       }
       content = { x: content.x, y: content.y + h, w: content.w, h: content.h - h };
     }
@@ -320,10 +339,13 @@ export class TreePane {
       const x = content.x + pad + r.depth * 2 * charW;
       const isCurrent = !r.dir && r.path == current;
 
-      if(isCurrent) fillRect(vg, content.x, y - 1, content.w, rowH, colors.currentLine);
-      if(r.dir) text(vg, x, y, r.open ? '-' : '+', syntax.default);
-      text(vg, x + 2 * charW, y, r.name, isCurrent ? colors.accent : r.dir ? colors.titleFg : colors.text);
-      if(!r.dir && marked.has(r.path)) text(vg, content.x + content.w - 2 * charW - 6, y, '*', colors.accent);
+      if(isCurrent) fillRect(vg, content.x, y, content.w, rowH, colors.currentLine);
+      else if(contains({ x: content.x, y, w: content.w, h: rowH }, app.mouse.x, app.mouse.y)) fillRect(vg, content.x, y, content.w, rowH, colors.hover);
+
+      if(r.dir) chevron(vg, x + charW / 2, y + rowH / 2, r.open, colors.blue);
+      const runnable = r.dir || /\.[cm]?js$/.test(r.name) || this.imports.includes(r.path);
+      text(vg, x + 2 * charW, y + 3, r.name, isCurrent ? colors.bright : r.dir ? colors.blue : runnable ? colors.text : colors.dim);
+      if(!r.dir && marked.has(r.path)) circle(vg, content.x + content.w - 16, y + rowH / 2, 4, colors.breakpoint);
     }
 
     scrollbar(vg, content, rows.length, visible, this.#scroll);

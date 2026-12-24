@@ -13,3 +13,6 @@
   library API, avoided there by keeping send errors handled (engine-connection.js attachSession).
 - info-locals-exception: `info locals` lists an `<exception>` pseudo variable ("[unsupported type]" when none is pending).
 - the default engine address 127.0.0.1:9901 is shared: with a second debugger session open (SO_REUSEPORT) a debuggee can connect to, or be taken by, the other one; run/break then hang. Pick a free port when -a is not given (dap mode already does).
+- with qjs as interpreter (the default of qjs-debugger), breakpoints, 'until' and the GUI's 'Run to here' on top-level lines of the script never stop; function bodies work, and qjsm (qjsm-debugger, -i qjsm) stops correctly. Reproduce: a loop at top level, 'break FILE:LINE' on its body, run.
+- qjs-lws: createServer() segfaults on the first request below a file mount that has 'extra_mimetypes' (seen with { '.wasm': 'application/wasm' }; not needed there, lws knows the type)
+- with qjsm the entry stop ('start', 'starti', and '-m server' for a script without main()) is in qjsm's own lib/loaders/nodeNames.js, not in the script

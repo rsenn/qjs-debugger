@@ -18,8 +18,8 @@ import { exit } from 'std';
 import { CONTEXT_VERSION_MAJOR, CONTEXT_VERSION_MINOR, context, createStandardCursor, KEY_ESCAPE, KEY_LEFT_CONTROL, KEY_RIGHT_CONTROL, KEY_F5, KEY_F10, KEY_F11, OPENGL_CORE_PROFILE, OPENGL_FORWARD_COMPAT, OPENGL_PROFILE, poll, RESIZABLE, SAMPLES, Window } from 'glfw';
 import { ANTIALIAS, CreateGL3, DeleteGL3, STENCIL_STROKES } from 'nanovg';
 import { dirname, getcwd, resolve } from 'path';
-import { colors, metrics, loadFont,changeFontSize } from './theme.js';
-import { contains, fillRect, panel, scrollbarHit, scrollbarOffset, strokeRect, text } from './widgets.js';
+import { colors, FONT_SIZE, metrics, loadFont, changeFontSize } from './theme.js';
+import { centerY, contains, fillRect, label, panel, roundRect, scrollbarHit, scrollbarOffset, strokeRect, text, textWidth } from './widgets.js';
 import { CommandLine } from './command-line.js';
 import { ConsolePane } from './console-pane.js';
 import { ContextMenu } from './context-menu.js';
@@ -49,6 +49,9 @@ const MIN_TREE_W = 150;
 /* GLFW standard cursor shapes (the module exports no constants for them) */
 const CURSOR_SHAPES = { arrow: 0x36001, ibeam: 0x36002, hand: 0x36004, hresize: 0x36005, vresize: 0x36006 };
 
+/* words the source menu and the hover do not evaluate */
+const KEYWORDS = /^(async|await|break|case|catch|class|const|continue|debugger|default|delete|do|else|export|extends|false|finally|for|from|function|if|import|in|instanceof|let|new|null|of|return|static|super|switch|throw|true|try|typeof|var|void|while|with|yield)$/;
+
 export function StartGUI(dbg) {
   const app = new GuiApp(dbg);
   app.initWindow();
@@ -56,8 +59,10 @@ export function StartGUI(dbg) {
   return app;
 }
 
-class GuiApp {
+export class GuiApp {
   running = true;
+  embedded = false; /* in a web page: nothing quits, the debuggee is not ours to kill */
+  consoleTab = 'console'; /* or 'evaluate' */
   panes = {};
   content = {}; /* panel content rects from the last frame (for hit tests) */
   mouse = { x: 0, y: 0 };
@@ -90,12 +95,23 @@ class GuiApp {
     this.watches = new WatchPane();
     this.tree = new TreePane(getcwd());
     this.tree.setImports(dbg.sourceFiles());
-    this.cmdline = new CommandLine({ boxed: true });
+    this.cmdline = new CommandLine({ boxed: true, placeholder: 'gdb command: break, next, bt, print … (help)' });
+    this.evalLog = new ConsolePane();
+    this.evalInput = new CommandLine({
+      prompt: '> ',
+      boxed: true,
+      placeholder: 'Evaluate expression (Enter)…',
+      onSubmit: (app, line) => app.evaluate(line),
+      complete: (app, text, cursor) => app.dbg.getCompletions('print ' + text, cursor + 6),
+    });
+    /* read every frame by the variables pane, so there is nothing to submit */
+    this.varFilter = new CommandLine({ prompt: '', boxed: true, placeholder: 'Filter variables…', onSubmit: () => {}, complete: () => null });
     this.focusedInput = this.cmdline;
 
     this.watchInput = new CommandLine({
       prompt: '+ ',
       boxed: true,
+      placeholder: 'expression to watch',
       onSubmit: (app, line) => app.addWatch(line),
       /* complete as identifiers, like 'print <expr>' */
       complete: (app, text, cursor) => app.dbg.getCompletions('print ' + text, cursor + 6),
@@ -159,6 +175,68 @@ class GuiApp {
         .catch(() => seq == this.#varsSeq && (this.vars[section] = []));
 
     this.refreshDisplays();
+  }
+
+  /** Evaluate tab: the expression and its value in the selected frame */
+  evaluate(line) {
+    const { dbg, evalLog } = this;
+    line = line.trim();
+    if(!line) return;
+
+    evalLog.push(`(eval) ${line}`);
+    evalLog.scrollToBottom();
+    if(!dbg.session || !dbg.stack.length) return evalLog.push('the program is not stopped');
+
+    dbg.session
+      .evaluate(line, dbg.stack[dbg.currentFrame]?.id ?? 0)
+      .then(body => evalLog.push(String(body?.result ?? body?.value ?? '')))
+      .catch(err => evalLog.push(`${err?.message ?? err}`));
+  }
+
+  /** the console pane's shown log and its input line */
+  get consoleViews() {
+    return this.consoleTab == 'evaluate' ? [this.evalLog, this.evalInput] : [this.console, this.cmdline];
+  }
+
+  selectConsoleTab(id) {
+    this.consoleTab = id;
+    this.focusedInput = this.consoleViews[1];
+  }
+
+  /** the console title's tabs and Clear button: where they are drawn and hit */
+  consoleHeader() {
+    const { vg } = this;
+    const c = this.panes.console;
+    const { titleH } = metrics;
+    let x = c.x + 8;
+    const tabs = [
+      ['console', 'Console'],
+      ['evaluate', 'Evaluate'],
+    ].map(([id, name]) => {
+      const r = { id, name, x, y: c.y + 1, w: textWidth(vg, name) + 24, h: titleH - 2 };
+      x += r.w + 4;
+      return r;
+    });
+    const w = textWidth(vg, 'Clear') + 16;
+    return [...tabs, { id: 'clear', name: 'Clear', x: c.x + c.w - w - 8, y: c.y + 4, w, h: titleH - 8 }];
+  }
+
+  #drawConsoleHeader() {
+    const { vg, mouse } = this;
+
+    for(const r of this.consoleHeader()) {
+      const active = r.id == this.consoleTab;
+      if(contains(r, mouse.x, mouse.y)) roundRect(vg, r.x, r.y, r.w, r.h, 4, colors.hover);
+      label(vg, r.x + (r.id == 'clear' ? 8 : 12), centerY(r.y, r.h, FONT_SIZE - 2), r.name, active ? colors.bright : colors.titleFg);
+      if(active) fillRect(vg, r.x, r.y + r.h - 1, r.w, 2, colors.accent);
+    }
+  }
+
+  /** the variable filter box, at the right of the Variables title */
+  filterRect() {
+    const v = this.panes.vars;
+    const w = Math.min(22 * metrics.charW, v.w - 14 * metrics.charW);
+    return { x: v.x + v.w - w - 4, y: v.y + 1, w, h: metrics.titleH - 2 };
   }
 
   toggleSection(name) {
@@ -264,7 +342,8 @@ class GuiApp {
     const rect = this.content.source;
 
     const usable = rect && !this.menu.open && !this.search.open && dbg.session && !dbg.busy && dbg.stack.length && contains(rect, mouse.x, mouse.y);
-    const word = usable ? this.source.wordAt(rect, mouse.x, mouse.y) : null;
+    const at = usable ? this.source.wordAt(mouse.x, mouse.y) : null;
+    const word = at && !KEYWORDS.test(at.expr) ? at : null;
     const key = word ? `${word.expr}@${word.line}` : null;
 
     if(key != this.#hover.key) {
@@ -292,10 +371,10 @@ class GuiApp {
     const { content } = this;
     const targets = [
       [this.tree, content.tree && this.tree.listRect],
-      this.search.open ? [this.search, this.search.listRect] : [this.source, content.source],
+      this.search.open ? [this.search, this.search.listRect] : [this.source, content.source && this.source.codeRect],
       [this.varsPane, content.vars],
       [this.watches, content.watches && this.watches.listRect(content.watches)],
-      [this.console, content.console],
+      [this.consoleViews[0], content.console],
     ];
 
     for(const [target, rect] of targets)
@@ -386,7 +465,9 @@ class GuiApp {
     else if(this.treeToggleHit(x, y) || this.treeModeHit(x, y)) shape = 'hand';
     else if(content.tree && contains(content.tree, x, y)) shape = this.tree.rowAt(content.tree, x, y) ? 'hand' : 'arrow';
     else if(contains(panes.toolbar, x, y)) shape = toolbar.hit(this, panes.toolbar, x, y) ? 'hand' : 'arrow';
-    else if(content.source && contains(content.source, x, y)) shape = this.source.gutterHit(content.source, x, y) != null ? 'hand' : 'ibeam';
+    else if(content.source && contains(content.source, x, y)) shape = this.source.tabAt(x, y) || this.source.gutterHit(x, y) != null ? 'hand' : 'ibeam';
+    else if(content.vars && contains(this.filterRect(), x, y)) shape = 'ibeam';
+    else if(contains(panes.console, x, y) && this.consoleHeader().some(r => contains(r, x, y))) shape = 'hand';
     else if(content.stack && contains(content.stack, x, y)) shape = this.stack.rowAt(this, content.stack, x, y) >= 0 ? 'hand' : 'arrow';
     else if(content.vars && contains(content.vars, x, y)) {
       const row = this.varsPane.rowAt(content.vars, x, y);
@@ -471,10 +552,14 @@ class GuiApp {
           const i = app.search.rowAt(x, y);
           if(i >= 0) app.search.jump(app, i);
         } else if(content.source && contains(content.source, x, y)) {
-          const line = app.source.gutterHit(content.source, x, y);
+          const tab = app.source.tabAt(x, y);
+          if(tab) return app.source.show(tab, app.dbg.stack[app.dbg.currentFrame]?.filename == tab ? app.dbg.stack[app.dbg.currentFrame].line : 0);
+          const line = app.source.gutterHit(x, y);
           if(line != null && app.source.file) app.dbg.toggleBreakpoint(app.source.file, line, { trace: app.shiftHeld() });
         } else if(content.stack && contains(content.stack, x, y)) {
           app.selectFrame(app.stack.rowAt(app, content.stack, x, y));
+        } else if(contains(app.filterRect(), x, y)) {
+          app.focusedInput = app.varFilter;
         } else if(content.vars && contains(content.vars, x, y)) {
           const row = app.varsPane.rowAt(content.vars, x, y);
           if(row?.kind == 'section') app.toggleSection(row.section);
@@ -487,7 +572,10 @@ class GuiApp {
             if(row?.remove) app.removeWatch(row.num);
           }
         } else if(content.console && contains(app.panes.console, x, y)) {
-          app.focusedInput = app.cmdline;
+          const hit = app.consoleHeader().find(r => contains(r, x, y));
+          if(hit?.id == 'clear') app.consoleViews[0].clear();
+          else if(hit) app.selectConsoleTab(hit.id);
+          else app.focusedInput = app.consoleViews[1];
         }
       },
 
@@ -507,11 +595,14 @@ class GuiApp {
 
         const lines = -Math.sign(dy) * SCROLL_LINES;
 
+        /* sideways: a horizontal wheel, or shift and the wheel */
+        if(contains(app.panes.source, x, y) && !app.search.open && (dx || app.shiftHeld())) return app.source.scrollColumns(-Math.sign(dx || dy) * SCROLL_LINES * 2);
+
         if(contains(app.panes.tree, x, y)) app.tree.scrollBy(lines);
         else if(contains(app.panes.source, x, y)) (app.search.open ? app.search : app.source).scrollBy(lines);
         else if(contains(app.panes.vars, x, y)) app.varsPane.scrollBy(lines);
         else if(contains(app.panes.watches, x, y)) app.watches.scrollBy(lines);
-        else if(contains(app.panes.console, x, y)) app.console.scrollBy(-lines);
+        else if(contains(app.panes.console, x, y)) app.consoleViews[0].scrollBy(-lines);
       },
 
       handleKey(key, scancode, action, mods) {
@@ -525,11 +616,17 @@ class GuiApp {
         else if(key == KEY_ESCAPE && app.focusedInput == app.tree.filterInput) app.tree.cancelFilter(app);
         else if(key == 70 /* F */ && mods & MOD_CONTROL) app.search.show(app);
         else if(app.search.open && app.focusedInput == app.search.input && app.search.handleKey(app, key)) return;
-        else if(key == KEY_ESCAPE) app.running = false;
-        else if(key == KEY_F5) app.command('continue');
+        else if(key == KEY_ESCAPE && app.focusedInput == app.varFilter) {
+          app.varFilter.text = '';
+          app.varFilter.cursor = 0;
+          app.focusedInput = app.consoleViews[1];
+        } else if(key == KEY_ESCAPE) app.running = app.embedded;
+        else if(key == KEY_F5) app.command(mods & MOD_SHIFT ? 'kill' : 'continue');
+        else if(key == 295 /* F6 */ || key == 298 /* F9 */) app.command('pause');
+        else if(key == 301 /* F12 */) app.command('finish');
         else if(key == KEY_F10) app.command('next');
         else if(key == KEY_F11) app.command(mods & MOD_SHIFT ? 'finish' : 'step');
-        else if(key == 82 /* R */ && mods & MOD_CONTROL) app.command('run');
+        else if(key == 82 /* R */ && mods & MOD_CONTROL) app.command(mods & MOD_SHIFT ? 'start' : 'run');
         else if(key == 66 /* B */ && mods & MOD_CONTROL) app.toggleTree();
         else app.focusedInput.handleKey(app, key);
       },
@@ -590,12 +687,13 @@ class GuiApp {
     };
   }
 
-  /** right click: the file tree has a context menu */
+  /** right click: the file tree and the source view have context menus */
   openMenu() {
     const { x, y } = this.mouse;
     const rect = this.content.tree;
 
     this.menu.close();
+    if(!this.search.open && this.content.source && contains(this.content.source, x, y)) return this.#openSourceMenu(x, y);
     if(!rect || !contains(rect, x, y)) return;
 
     const { tree } = this;
@@ -620,6 +718,45 @@ class GuiApp {
     );
   }
 
+  /** source view menu; an identifier near the pointer is described on top */
+  #openSourceMenu(x, y) {
+    const { dbg, source } = this;
+    const line = source.lineAt(x, y);
+    if(line == null) return;
+
+    const { file } = source;
+    const near = source.wordNear(x, y);
+    const word = near && !KEYWORDS.test(near.expr) ? near : null;
+    const set = dbg.breakpoints.some(b => b.file == file && b.line == line);
+    const info = word ? { label: word.expr, info: true } : null;
+    const items = [
+      ...(info ? [info] : []),
+      { label: 'Run to here...', enabled: !dbg.busy && (!!dbg.child || !dbg.unsupported?.has('run')), action: () => this.runTo(file, line) },
+      { label: word ? `Add watch '${word.expr}'` : 'Add watch...', action: () => (word ? this.addWatch(word.expr) : (this.focusedInput = this.watchInput)) },
+      { label: `${set ? 'Remove' : 'Add'} breakpoint`, action: () => dbg.toggleBreakpoint(file, line) },
+    ];
+
+    this.menu.show(x, y, items, this.width, this.height);
+
+    if(!info || !dbg.session || dbg.busy || !dbg.stack.length) return;
+
+    dbg.session
+      .evaluate(word.expr, dbg.stack[dbg.currentFrame]?.id ?? 0)
+      .then(body => {
+        if(this.menu.items != items) return;
+        const value = String(body?.result ?? body?.value ?? '').replace(/\s+/g, ' ');
+        const short = value.length > 60 ? value.slice(0, 57) + '...' : value;
+        info.label = /^ReferenceError:/.test(value) ? `${word.expr}: not defined in this frame` : `${word.expr}${body?.type ? `: ${body.type}` : ''} = ${short}`;
+        this.menu.place();
+      })
+      .catch(() => {});
+  }
+
+  /** run until file:line, starting the program when it is not running */
+  runTo(file, line) {
+    this.dbg.execute(`advance ${file}:${line}`).catch(err => this.dbg.print(`${err?.message ?? err}`));
+  }
+
   /** Switch the tree between 'all' files and the files reachable by 'imports'. */
   setTreeMode(mode) {
     if(mode == 'imports') this.tree.setImports(this.dbg.sourceFiles());
@@ -628,17 +765,9 @@ class GuiApp {
 
   /** The 'sort' / 'all' / 'imports' label under (x, y) in the tree title bar, or null. */
   treeModeHit(x, y) {
-    const t = this.panes.tree;
-    const { charW, pad, titleH } = metrics;
-    if(!this.treeOpen || y < t.y || y >= t.y + titleH) return null;
-
-    const right = t.x + t.w - 3 * charW - pad - 2 * charW; /* left of the chevron */
-    const impX = right - 7 * charW;
-    const allX = impX - 4 * charW;
-    if(x >= allX - 5 * charW && x < allX - charW) return 'sort';
-    if(x >= impX && x < right) return 'imports';
-    if(x >= allX && x < impX - charW) return 'all';
-    return null;
+    if(!this.treeOpen) return null;
+    const hit = this.tree.headerRects(this.vg, this.panes.tree).find(r => contains(r, x, y));
+    return hit && hit.id != 'hide' ? hit.id : null;
   }
 
   /** Width the tree pane is heading for: its split fraction when open, the strip when retracted. */
@@ -654,7 +783,7 @@ class GuiApp {
   treeToggleHit(x, y) {
     const t = this.panes.tree;
     if(!this.treeOpen) return contains(t, x, y);
-    return contains({ x: t.x + t.w - 3 * metrics.charW - metrics.pad, y: t.y, w: 3 * metrics.charW + metrics.pad, h: metrics.titleH }, x, y);
+    return contains(this.tree.headerRects(this.vg, t)[0], x, y);
   }
 
   /** Draggable pane border under (x, y): 'tree' | 'src' | 'console' | 'stack' | 'vars' | null. */
@@ -709,18 +838,26 @@ class GuiApp {
     toolbar.draw(this, panes.toolbar);
     this.#drawTree();
 
-    this.source.draw(this, (this.content.source = panel(vg, panes.source, this.source.file ?? 'Source')));
+    const src = panes.source;
+    this.content.source = { x: src.x + 1, y: src.y, w: src.w - 2, h: src.h };
+    this.source.draw(this, this.content.source);
     this.stack.draw(this, (this.content.stack = panel(vg, panes.stack, 'Stack')));
-    this.varsPane.draw(this, (this.content.vars = panel(vg, panes.vars, 'Variables')));
+    this.content.vars = panel(vg, panes.vars, 'Variables');
+    this.varsPane.filter = this.varFilter.text;
+    this.varsPane.draw(this, this.content.vars);
+    this.varFilter.draw(vg, this.filterRect(), this.focusedInput == this.varFilter);
     if(this.search.open) this.search.draw(this, panes.source);
     this.watches.draw(this, (this.content.watches = panel(vg, panes.watches, 'Watches')));
-    /* console: scrollback above, the command input line on the bottom row */
-    const consoleContent = panel(vg, panes.console, 'Console');
+
+    /* console: scrollback above, its input line on the bottom row */
+    const consoleContent = panel(vg, panes.console, '');
     const inputH = INPUT_H();
+    const [log, input] = this.consoleViews;
+    this.#drawConsoleHeader();
     this.content.console = { ...consoleContent, h: consoleContent.h - inputH };
-    this.console.draw(vg, this.content.console);
+    log.draw(vg, this.content.console);
     this.content.consoleInput = { x: consoleContent.x, y: consoleContent.y + consoleContent.h - inputH, w: consoleContent.w, h: inputH };
-    this.cmdline.draw(vg, this.content.consoleInput, this.focusedInput == this.cmdline);
+    input.draw(vg, this.content.consoleInput, this.focusedInput == input);
 
     this.#drawTooltip();
     this.menu.draw(vg, this.mouse);
@@ -732,7 +869,7 @@ class GuiApp {
   #drawTree() {
     const { vg } = this;
     const t = this.panes.tree;
-    const { charW, pad, titleH } = metrics;
+    const { charW, pad } = metrics;
 
     if(t.w <= 0) return (this.content.tree = null);
 
@@ -740,20 +877,16 @@ class GuiApp {
     vg.IntersectScissor(t.x, t.y, t.w, t.h);
 
     if(this.treeOpen || t.w > STRIP_W + 8) {
-      this.content.tree = panel(vg, t, 'Files');
-      text(vg, t.x + t.w - 2 * charW - pad, t.y + pad, '<', colors.titleFg);
-
-      /* sort toggle and view switch: an active label is lit */
-      const right = t.x + t.w - 3 * charW - pad - 2 * charW;
-      text(vg, right - 16 * charW, t.y + pad, 'sort', this.tree.sorted ? colors.accent : colors.titleFg);
-      text(vg, right - 11 * charW, t.y + pad, 'all', this.tree.mode == 'all' ? colors.accent : colors.titleFg);
-      text(vg, right - 7 * charW, t.y + pad, 'imports', this.tree.mode == 'imports' ? colors.accent : colors.titleFg);
+      /* a narrow pane has no room for the title beside the header's controls */
+      const room = Math.min(...this.tree.headerRects(vg, t).map(r => r.x)) - t.x;
+      this.content.tree = panel(vg, t, room > textWidth(vg, 'FILES') + 16 ? 'Files' : '');
+      this.tree.drawHeader(this, t);
       this.tree.draw(this, this.content.tree);
     } else {
       this.content.tree = null;
-      fillRect(vg, t.x, t.y, t.w, t.h, colors.titleBg);
+      fillRect(vg, t.x, t.y, t.w, t.h, colors.sidebar);
       strokeRect(vg, t.x, t.y, t.w, t.h, colors.border);
-      text(vg, t.x + Math.floor((t.w - charW) / 2), t.y + pad, '>', colors.titleFg);
+      text(vg, t.x + Math.floor((t.w - charW) / 2), t.y + pad, '›', colors.titleFg);
     }
 
     vg.Restore();

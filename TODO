@@ -15,3 +15,5 @@
 - attach by pid (`attach.js`, `--pid`): verified against a quickjs build with patch 010 (entry stop, break/continue, detach,
   reuse of a waiting listener); test/run.sh uses a stand-in target. No `ss -ltnp` fallback where /proc is missing (reports
   "only supported on Linux"); not wired into `-m server` or `-m dap`; the gui path is untested.
+- web UI (web/): not yet tried in Firefox or on a touch screen; no IME / dead-key input; copying text out of the canvas is not possible
+- web UI: fs reads are synchronous requests (web/shim/fs.js), sluggish if the server is remote; make TreePane and SourcePane load asynchronously

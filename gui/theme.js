@@ -6,12 +6,12 @@
  */
 
 import { gethome } from "path";
-import { RGB } from "nanovg";
+import { RGB, RGBA } from "nanovg";
 
 export let FONT = 'Ubuntu Mono' /*'DejaVuSansM Nerd Font' "fixed"*/;
 export let FONT_SIZE = 18;
 
-const FONT_PATHS = [
+export const FONT_PATHS = [
   "/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf",
   /*gethome() + "/.fonts/MiscFixedSC613.ttf",
   gethome() + "/.fonts/miscfs__.ttf" 
@@ -22,10 +22,18 @@ const FONT_PATHS = [
   "/usr/share/fonts/TTF/DejaVuSansMono.ttf",*/
 ];
 
+/* proportional font for titles and buttons */
+export const UI_FONT = 'ui';
+export const UI_FONT_PATHS = ['/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/TTF/DejaVuSans.ttf'];
+
 /** Register the UI font on the nanovg context; returns the path or null. */
 export function loadFont(vg) {
+  /* without a proportional font the titles use the code font */
+  const ui = UI_FONT_PATHS.some(path => vg.CreateFont(UI_FONT, path) >= 0);
+
   for(const path of FONT_PATHS)
     if(vg.CreateFont(FONT, path) >= 0) {
+      if(!ui) vg.CreateFont(UI_FONT, path);
       /* the outlines are a 6x13 pixel grid at 1/12 em per pixel: only multiples of 12 land on whole pixels */
       if(/misc/i.test(path)) FONT_SIZE = 12;
       /* measure the monospace advance; column math everywhere uses it
@@ -49,7 +57,6 @@ export function loadFont(vg) {
  */
 export function changeFontSize(vg, delta) {
   FONT_SIZE = Math.max(8, Math.min(32, FONT_SIZE + delta));
-  metrics.rowH = FONT_SIZE + 4;
 
   if(vg) {
     try {
@@ -60,26 +67,46 @@ export function changeFontSize(vg, delta) {
     } catch(e) {}
   }
 }
+/* the palette of the browser UI this look follows */
 export const colors = {
-  bg: RGB(0, 0, 0),
-  panel: RGB(0, 0, 0),
-  border: RGB(70, 70, 76),
-  titleBg: RGB(48, 48, 52),
-  titleFg: RGB(210, 210, 210),
-  text: RGB(220, 220, 220),
-  dim: RGB(140, 140, 140),
-  accent: RGB(90, 160, 255),
-  running: RGB(230, 190, 80),
-  stopped: RGB(120, 210, 120),
-  exited: RGB(160, 160, 160),
-  breakpoint: RGB(220, 80, 80),
-  trace: RGB(80, 170, 230),
-  currentLine: RGB(50, 60, 40),
+  bg: RGB(24, 24, 27),
+  panel: RGB(24, 24, 27),
+  sidebar: RGB(17, 17, 19),
+  card: RGB(31, 31, 35),
+  border: RGB(45, 45, 50),
+  hover: RGB(42, 42, 46),
+  titleBg: RGB(17, 17, 19),
+  titleFg: RGB(156, 163, 175),
+  text: RGB(209, 213, 219),
+  bright: RGB(243, 244, 246),
+  dim: RGB(107, 114, 128),
+  accent: RGB(59, 130, 246),
+  green: RGB(74, 222, 128),
+  amber: RGB(251, 191, 36),
+  blue: RGB(96, 165, 250),
+  red: RGB(239, 68, 68),
+  redGlow: RGBA(239, 68, 68, 80),
+  running: RGB(251, 191, 36),
+  stopped: RGB(250, 204, 21),
+  exited: RGB(251, 113, 133),
+  idle: RGB(52, 211, 153),
+  breakpoint: RGB(239, 68, 68),
+  trace: RGB(96, 165, 250),
+  currentLine: RGB(46, 42, 20),
+  currentBar: RGB(234, 179, 8),
+  bannerText: RGB(253, 224, 71),
+  shadow: RGBA(0, 0, 0, 110),
   editBg: RGB(232, 232, 228) /* boxed edit lines: console command, watch */,
   editText: RGB(20, 20, 24),
   editPrompt: RGB(30, 90, 190),
   editDim: RGB(120, 120, 124),
   editShadow: RGB(110, 110, 118),
+  /* variable values by type */
+  valString: RGB(206, 145, 120),
+  valNumber: RGB(181, 206, 168),
+  valKeyword: RGB(86, 156, 214),
+  valObject: RGB(78, 201, 176),
+  varName: RGB(147, 197, 253),
 };
 
 /* source syntax colors, keyed by the style names REPL.colorizeJs emits
@@ -98,11 +125,19 @@ export const syntax = {
   error: RGB(255, 80, 80),
 };
 
+/* everything vertical follows the font size */
 export const metrics = {
-  toolbarH: 26,
   consoleH: 160,
-  titleH: 18,
-  rowH: FONT_SIZE + 1,
-  pad: 6,
+  pad: 8,
   charW: 7 /* remeasured from the font in loadFont() */,
+  get rowH() {
+    return FONT_SIZE + 6;
+  },
+  get titleH() {
+    return this.rowH + 8;
+  },
+  /* two text lines per button */
+  get toolbarH() {
+    return 2 * this.rowH + 16;
+  },
 };
