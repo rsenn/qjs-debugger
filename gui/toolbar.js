@@ -5,7 +5,7 @@
  */
 
 import { colors, FONT_SIZE, metrics } from './theme.js';
-import { centerY, circle, contains, ellipsis, fillRect, label, path, roundRect, text, textWidth } from './widgets.js';
+import { centerY, circle, contains, ellipsis, fillRect, label, path, roundRect, textWidth } from './widgets.js';
 
 /* `key` is the second line of the button, the binding is in main.js handleKey.
    `gap` puts a separator before the button */
@@ -157,10 +157,10 @@ export function draw(app, rect) {
   const room = rect.x + rect.w - (group.x + group.w) - 24;
   const name = ellipsis(dbg.program?.slice(dbg.program.lastIndexOf('/') + 1) ?? '(no program)', room - 16);
   if(name) {
-    const w = Math.ceil(name.length * metrics.charW) + 16;
+    const w = textWidth(vg, name) + 16;
     const x = rect.x + rect.w - w - 12;
     roundRect(vg, x, pill.y, w, pill.h, 4, colors.card, colors.border);
-    text(vg, x + 8, centerY(pill.y, pill.h), name, colors.titleFg);
+    label(vg, x + 8, centerY(pill.y, pill.h, FONT_SIZE - 2), name, colors.titleFg);
   }
 }
 

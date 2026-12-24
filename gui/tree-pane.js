@@ -15,10 +15,12 @@ import { isDirectory, join, relative, resolve } from 'path';
 import { CommandLine } from './command-line.js';
 import { ignoreRules } from './ignore.js';
 import { colors, FONT_SIZE, metrics } from './theme.js';
-import { centerY, chevron, circle, contains, fillRect, label, roundRect, scrollbar, text, textWidth } from './widgets.js';
+import { centerY, circle, contains, fillRect, folder, label, roundRect, scrollbar, text, textWidth } from './widgets.js';
 
 const HIDDEN = new Set(['node_modules']);
 const MAX_WALK = 5000; /* entries visited by 'expand all' and the filter */
+const ICON_W = 22; /* folder icon and the gap after it */
+const INDENT = 16; /* per directory level */
 
 /** substring of the path, or a glob when it has * or ?; smartcase */
 function matcher(pattern) {
@@ -308,7 +310,7 @@ export class TreePane {
   /** Draw the rows into `content`; the file shown in the source pane is highlighted, files with breakpoints get a dot. */
   draw(app, content) {
     const { vg } = app;
-    const { rowH, pad, charW } = metrics;
+    const { rowH, pad } = metrics;
 
     if(this.editing || this.filter) {
       const h = rowH + 8;
@@ -336,15 +338,15 @@ export class TreePane {
     let y = content.y + pad;
     for(let i = this.#scroll; i < rows.length && i < this.#scroll + visible; i++, y += rowH) {
       const r = rows[i];
-      const x = content.x + pad + r.depth * 2 * charW;
+      const x = content.x + pad + r.depth * INDENT;
       const isCurrent = !r.dir && r.path == current;
 
       if(isCurrent) fillRect(vg, content.x, y, content.w, rowH, colors.currentLine);
       else if(contains({ x: content.x, y, w: content.w, h: rowH }, app.mouse.x, app.mouse.y)) fillRect(vg, content.x, y, content.w, rowH, colors.hover);
 
-      if(r.dir) chevron(vg, x + charW / 2, y + rowH / 2, r.open, colors.blue);
+      if(r.dir) folder(vg, x, y + rowH / 2, r.open, colors.blue);
       const runnable = r.dir || /\.[cm]?js$/.test(r.name) || this.imports.includes(r.path);
-      text(vg, x + 2 * charW, y + 3, r.name, isCurrent ? colors.bright : r.dir ? colors.blue : runnable ? colors.text : colors.dim);
+      label(vg, x + ICON_W, centerY(y, rowH, FONT_SIZE - 2), r.name, isCurrent ? colors.bright : r.dir ? colors.blue : runnable ? colors.text : colors.dim);
       if(!r.dir && marked.has(r.path)) circle(vg, content.x + content.w - 16, y + rowH / 2, 4, colors.breakpoint);
     }
 

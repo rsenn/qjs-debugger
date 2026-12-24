@@ -53,6 +53,41 @@ export function path(vg, points, color, fill = false) {
   }
 }
 
+/* a 14 x 11 folder with its left edge at x, centred on cy */
+export function folder(vg, x, cy, open, color) {
+  const top = cy - 5.5,
+    bottom = top + 11;
+
+  /* back with its tab */
+  path(
+    vg,
+    [
+      [x, bottom],
+      [x, top],
+      [x + 5, top],
+      [x + 7, top + 2],
+      [x + 13, top + 2],
+      [x + 13, open ? top + 5 : bottom],
+    ],
+    color,
+    !open,
+  );
+  if(!open) return;
+
+  /* the front flap, tipped forward */
+  path(
+    vg,
+    [
+      [x, bottom],
+      [x + 3, top + 5],
+      [x + 16, top + 5],
+      [x + 13, bottom],
+    ],
+    color,
+    true,
+  );
+}
+
 /** tree disclosure arrow centred at (cx, cy): pointing down when open */
 export function chevron(vg, cx, cy, open, color) {
   const r = 4;

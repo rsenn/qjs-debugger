@@ -178,7 +178,8 @@ export class SourcePane {
 
     const tabs = this.tabs.map(file => {
       const name = file.slice(file.lastIndexOf('/') + 1);
-      return { file, name, w: Math.ceil(name.length * metrics.charW) + 46 };
+      const nameW = textWidth(vg, name);
+      return { file, name, nameW, w: nameW + 46 };
     });
 
     /* drop leading tabs until the shown file's one fits */
@@ -199,8 +200,8 @@ export class SourcePane {
       if(active) fillRect(vg, r.x + 2, r.y, r.w - 4, 2, colors.accent);
 
       text(vg, r.x + 10, centerY(r.y, r.h), '{ }', colors.currentBar, undefined, FONT_SIZE - 4);
-      text(vg, r.x + 36, centerY(r.y, r.h), t.name, active ? colors.bright : colors.titleFg);
-      if(dbg.program && t.file == dbg.program) fillRect(vg, r.x + 36, r.y + r.h - 3, Math.ceil(t.name.length * metrics.charW), 1, colors.dim);
+      label(vg, r.x + 36, centerY(r.y, r.h, FONT_SIZE - 2), t.name, active ? colors.bright : colors.titleFg);
+      if(dbg.program && t.file == dbg.program) fillRect(vg, r.x + 36, r.y + r.h - 3, t.nameW, 1, colors.dim);
       x += t.w + 2;
     }
   }
