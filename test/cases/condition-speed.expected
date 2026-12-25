@@ -1,0 +1,11 @@
+(qjs-dbg) break condition-speed.js:5 if i == 2000
+Breakpoint 1 at condition-speed.js:5 if i == 2000
+(qjs-dbg) run
+Starting program: qjsm condition-speed.js
+Breakpoint 1, f () at condition-speed.js:5
+5	    if(i > 2000) return i;
+(qjs-dbg) print i
+$1 = 2000
+(qjs-dbg) continue
+2001
+[Inferior (process N) exited normally]

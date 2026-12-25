@@ -1892,8 +1892,9 @@ export class Debugger {
     }
 
     const { child } = this;
-    this.connection?.close();
+    /* kill first: an engine that sees the connection close runs on */
     child.kill?.();
+    this.connection?.close();
     child.wait?.();
     this.#drain(child);
     this.print(child.external ? '[Debuggee detached]' : `[Inferior (process ${child.pid}) killed]`);

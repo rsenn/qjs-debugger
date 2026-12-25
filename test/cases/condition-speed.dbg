@@ -1,0 +1,4 @@
+break condition-speed.js:5 if i == 2000
+run
+print i
+continue

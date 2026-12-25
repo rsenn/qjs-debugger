@@ -11,11 +11,6 @@
     import { f } from './lib.js';
     f();
 
-- slow-conditional-breakpoint (debugger.js:704): every hit with a false condition costs about 130 ms; 30 hits of a
-  breakpoint with i == 30 take 4 s, 3000 did not finish in 60 s (2026-12-25).
-
-    break two.js:4 if i == 30   # in a for(;;) loop
-
 - eval-own-function-name (debugger.js:706): inside a module function, evaluating that function itself fails; print g()
   while stopped in g answers ReferenceError: 'g' is not defined (2026-12-25).
 
