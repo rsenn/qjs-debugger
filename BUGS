@@ -1,5 +1,3 @@
-- info-locals-exception: `info locals` lists an `<exception>` pseudo variable ("[unsupported type]" when none is pending).
-- with qjs as interpreter (the default of qjs-debugger), breakpoints, 'until' and the GUI's 'Run to here' on top-level lines of the script never stop; function bodies work, and qjsm (qjsm-debugger, -i qjsm) stops correctly. Reproduce: a loop at top level, 'break FILE:LINE' on its body, run.
 - attach by pid: a process that is mostly idle (waiting in the event loop) opens its listener only after thousands of function calls or loop turns, since the engine polls the signal from its interrupt counter (quickjs js_debugger_poll_signal); the debugger gives up after 5s.
 - a module with imports stops on line 1 (its link step) at 'start', 'starti' and a breakpoint on line 1, and
   'next' from that entry stop goes into line 1 of the imported module (qjs and qjsm, 2026-12-25).

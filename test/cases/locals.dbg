@@ -1,0 +1,4 @@
+break locals.js:3
+run
+info locals
+continue

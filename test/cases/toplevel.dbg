@@ -1,0 +1,7 @@
+break toplevel.js:3
+run
+print s
+continue
+print s
+continue
+continue

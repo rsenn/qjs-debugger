@@ -1,0 +1,12 @@
+(qjs-dbg) break locals.js:3
+Breakpoint 1 at locals.js:3
+(qjs-dbg) run
+Starting program: qjsm locals.js
+Breakpoint 1, f () at locals.js:3
+3	  return b;
+(qjs-dbg) info locals
+a = 3
+b = 4
+(qjs-dbg) continue
+4
+[Inferior (process N) exited normally]

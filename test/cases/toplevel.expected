@@ -1,0 +1,19 @@
+(qjs-dbg) break toplevel.js:3
+Breakpoint 1 at toplevel.js:3
+(qjs-dbg) run
+Starting program: qjs toplevel.js
+Breakpoint 1, <eval> () at toplevel.js:3
+3	  s += i;
+(qjs-dbg) print s
+$1 = 0
+(qjs-dbg) continue
+Breakpoint 1, <eval> () at toplevel.js:3
+3	  s += i;
+(qjs-dbg) print s
+$2 = 0
+(qjs-dbg) continue
+Breakpoint 1, <eval> () at toplevel.js:3
+3	  s += i;
+(qjs-dbg) continue
+3
+[Inferior (process N) exited normally]
