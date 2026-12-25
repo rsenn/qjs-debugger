@@ -1,0 +1,13 @@
+(qjs-dbg) starti
+Starting program: qjsm entry.js
+<anonymous> () at entry.js:1
+1	let a = 1;
+(qjs-dbg) bt
+#0 <anonymous> () at entry.js:1
+(qjs-dbg) next
+2	let b = a + 1;
+(qjs-dbg) info breakpoints
+No breakpoints or watchpoints.
+(qjs-dbg) continue
+2
+[Inferior (process N) exited normally]

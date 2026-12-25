@@ -549,6 +549,35 @@ export class Debugger {
   }
 
   /**
+   * toProgramEntry: qjsm evaluates modules of its own before the script, so the entry stop can
+   * be in one of them; runs on to the script's first statement. Returns the event of the stop
+   * arrived at: `entry` itself when nothing had to be done, null when the debuggee ended.
+   */
+  async toProgramEntry(entry) {
+    const { program } = this;
+    if(!program || this.external || !exists(program)) return entry;
+
+    const inProgram = f => !!f?.filename && (f.filename == program || resolve(f.filename) == resolve(program));
+    const [top] = await this.session.stackTrace();
+    if(inProgram(top)) return entry;
+
+    /* nothing is loaded yet that could tell which line comes first: break on every one */
+    const lines = readFileSync(program, 'utf-8').split('\n');
+    this.session.breakpoints(
+      program,
+      lines.map((_, i) => ({ line: i + 1 })),
+    );
+    this.stack = [];
+    const stop = await this.#nextStop('continue');
+    if(!stop) return null;
+    this.#sendBreakpoints(program);
+
+    /* a breakpoint of the user's (in a module the script imports, say) or an exception came first */
+    const arrived = stop.ev.reason == 'breakpoint' && !stop.held?.length && inProgram(this.stack[0]);
+    return arrived ? { ...stop.ev, reason: 'entry' } : stop.ev;
+  }
+
+  /**
    * adopt: take over a debug session somebody else owns (the server adapter's),
    * as if launchEngine() had connected it: the command interpreter works on the
    * shared engine while the owner keeps routing requests and events.
@@ -568,7 +597,10 @@ export class Debugger {
     for(const file of new Set(this.breakpoints.map(b => b.file))) this.#sendBreakpoints(file);
 
     const loc = runToMain && this.program && this.#findFunctionIn(this.program, 'main');
-    if(!loc) return this.#onStopped(entry, null, false);
+    if(!loc) {
+      const ev = await this.toProgramEntry(entry);
+      return ev ? this.#onStopped(ev, null, false) : this.#terminated();
+    }
 
     this.stack = await session.stackTrace();
     const bp = { num: this.nextBpNum++, ...loc, spec: 'main', temp: true };
@@ -1118,7 +1150,8 @@ export class Debugger {
     if(!entry) return this.lastStop;
 
     if(resume) return this.#resume('continue');
-    return this.#onStopped(entry, null, false);
+    const ev = await this.toProgramEntry(entry);
+    return ev ? this.#onStopped(ev, null, false) : this.#terminated();
   }
 
   /** shape of a breakpoint in records */

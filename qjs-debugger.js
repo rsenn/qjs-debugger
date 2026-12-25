@@ -710,8 +710,9 @@ function StartDAP(dbg) {
     configure(args, true);
     dbg.setProgram(args.program, args.args ?? []);
     status(`launching: ${[dbg.interpreter, args.program, ...(args.args ?? [])].join(' ')}${dbg.cwd ? ` (cwd ${dbg.cwd})` : ''}`);
-    status(`waiting for the engine on ${dbg.address} (${dbg.listen ? 'listening, engine connects out' : 'engine listens, connecting'})`);
-    await dbg.launchEngine();
+    status(`waiting for the engine on ${dbg.address ?? 'a port of our own'} (${dbg.listen ? 'listening, engine connects out' : 'engine listens, connecting'})`);
+    const entry = await dbg.launchEngine();
+    if(stopOnEntry && entry) await dbg.toProgramEntry(entry);
     adapter.attachSession(dbg.session);
     watch(dbg.session);
     status(`launched, process ${dbg.child?.pid ?? '?'} connected${stopOnEntry ? ', stopping on entry' : ''}`);
