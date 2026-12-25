@@ -1,0 +1,11 @@
+(qjs-dbg) break module-shadow.js:5
+Breakpoint 1 at module-shadow.js:5
+(qjs-dbg) run
+Starting program: qjsm module-shadow.js
+Breakpoint 1, f () at module-shadow.js:5
+5	    x++;
+(qjs-dbg) print x
+$1 = ReferenceError: 'x' is not defined
+(qjs-dbg) continue
+1
+[Inferior (process N) exited normally]

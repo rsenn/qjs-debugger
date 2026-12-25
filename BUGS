@@ -11,8 +11,13 @@
     import { f } from './lib.js';
     f();
 
-- eval-own-function-name (debugger.js:706): inside a module function, evaluating that function itself fails; print g()
-  while stopped in g answers ReferenceError: 'g' is not defined (2026-12-25).
+- eval-sibling-block-local (../quickjs/quickjs.c:62325): stopped in a block, its variables are not defined to print
+  when a later block of the function declares variables of its own (2026-12-25).
 
-    function g() { return 7; }   // break inside, then: print g()
+    { let x = 2; x++; } { let y = 3; }   // break on x++, print x
+
+- eval-enclosing-function-local (../quickjs/quickjs.c:62167): a variable of an enclosing function that the stopped
+  function does not use is not defined to print (2026-12-25).
+
+    function outer() { let count = 100; return () => 2; }   // break in the arrow, print count
 

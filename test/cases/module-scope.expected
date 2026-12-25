@@ -1,0 +1,34 @@
+(qjs-dbg) break module-scope.js:7
+Breakpoint 1 at module-scope.js:7
+(qjs-dbg) break module-scope.js:12
+Breakpoint 2 at module-scope.js:12
+(qjs-dbg) break module-scope.js:17
+Breakpoint 3 at module-scope.js:17
+(qjs-dbg) run
+Starting program: qjsm module-scope.js
+Breakpoint 1, g () at module-scope.js:7
+7	  return 7;
+(qjs-dbg) print g()
+$1 = 7
+(qjs-dbg) print helper()
+$2 = 41
+(qjs-dbg) print k
+$3 = 40
+(qjs-dbg) continue
+Breakpoint 3, h () at module-scope.js:17
+17	  return 3;
+(qjs-dbg) print count
+$4 = 1
+(qjs-dbg) set var count = 5
+(qjs-dbg) print helper()
+$5 = 45
+(qjs-dbg) continue
+Breakpoint 2, inner () at module-scope.js:12
+12	    return 2;
+(qjs-dbg) print g()
+$6 = 7
+(qjs-dbg) print count
+$7 = ReferenceError: 'count' is not defined
+(qjs-dbg) continue
+97
+[Inferior (process N) exited normally]

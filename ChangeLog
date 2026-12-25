@@ -1,5 +1,12 @@
 2026-12-25  Roman Senn  <roman.l.senn@gmail.com>
 
+	* BUGS: New: two kinds of locals that print cannot see.
+
+	* test/cases/module-scope.*, module-empty.*, module-shadow.*: New
+	tests: evaluating in a module's function sees every binding of the
+	module, also those the function does not use, itself among them.  Needs
+	quickjs patch 023.
+
 	* debugger.js (cmdKill): kill the program before closing the
 	connection; an engine that saw the close first could run on and print
 	output.

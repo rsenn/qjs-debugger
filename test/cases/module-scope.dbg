@@ -1,0 +1,15 @@
+break module-scope.js:7
+break module-scope.js:12
+break module-scope.js:17
+run
+print g()
+print helper()
+print k
+continue
+print count
+set var count = 5
+print helper()
+continue
+print g()
+print count
+continue

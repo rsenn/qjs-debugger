@@ -1,0 +1,5 @@
+break module-empty.js:3
+run
+print y
+delete
+continue

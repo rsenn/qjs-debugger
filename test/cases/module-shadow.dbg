@@ -1,0 +1,4 @@
+break module-shadow.js:5
+run
+print x
+continue

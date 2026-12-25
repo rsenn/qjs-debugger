@@ -1,0 +1,11 @@
+(qjs-dbg) break module-empty.js:3
+Breakpoint 1 at module-empty.js:3
+(qjs-dbg) run
+Starting program: qjsm module-empty.js
+Breakpoint 1, <anonymous> () at module-empty.js:3
+3	  y++;
+(qjs-dbg) print y
+$1 = 1
+(qjs-dbg) delete
+(qjs-dbg) continue
+[Inferior (process N) exited normally]
