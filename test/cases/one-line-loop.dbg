@@ -1,0 +1,14 @@
+break one-line-loop.js:4
+break one-line-loop.js:8
+run
+print i
+continue
+print i
+next
+print i
+delete 1
+continue
+print j
+continue
+print j
+continue

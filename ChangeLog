@@ -1,5 +1,13 @@
 2026-12-25  Roman Senn  <roman.l.senn@gmail.com>
 
+	* test/cases/one-line-loop.*: New test: a breakpoint in a loop whose
+	body is one line stops on every iteration.  Needs quickjs patch 020,
+	which lets a breakpoint hit again while execution is still on the
+	location a continue or step started from.
+
+	* BUGS: New: a false breakpoint condition costs about 130 ms per hit; a
+	module function cannot evaluate its own name.
+
 	* test/run.sh: New test: a breakpoint in a loop that was running when
 	the debugger attached.  Needs quickjs patch 019.
 
