@@ -92,7 +92,9 @@ module code, inspect locals and closures, watch expressions across stops.
     qjsm-debugger -m gui script.js          # native GUI instead of the REPL
 
     -m, --mode MODE       repl | server | gui | dap   (default: repl)
-    -a, --address ADDR    debug address          (default: 127.0.0.1:9901)
+    -a, --address ADDR    debug address          (default: a port of our own
+                                                for a spawned debuggee,
+                                                127.0.0.1:9901 with -e)
     -l, --listen          listen on ADDR, engine connects out (default)
     -c, --connect         engine listens on ADDR, debugger connects
     -t, --transport NAME  socket (AsyncSocket) | lws (TCPSocketStream)

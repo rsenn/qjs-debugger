@@ -23,8 +23,8 @@ import { err as std_err, exit, getenv, open as fopen, out as stdout, puts } from
 import { TextDecoder, TextEncoder } from 'textcode';
 import process from 'process';
 import Console from 'console';
-import { EngineConnection } from './engine-connection.js';
-import { Debugger } from './debugger.js';
+import { EngineConnection, OwnAddress } from './engine-connection.js';
+import { Debugger, DEFAULT_ADDRESS } from './debugger.js';
 import { SocketTransport, StreamTransport } from './transport.js';
 import { DebuggerServerAdapter } from './server-adapter.js';
 import { DAPAdapter } from './vscode-dap.js';
@@ -529,6 +529,9 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
   started = true;
   for(const name of ['log', 'info', 'warn', 'error', 'debug']) console[name] = (...args) => log(args.join(' '));
 
+  /* the engine connects to our own port when we listen, so only the other direction needs an address */
+  dbg.address ??= dbg.attached || dbg.external ? DEFAULT_ADDRESS : OwnAddress();
+
   if(dbg.attached) attach(await EngineConnection.connect(dbg.address, { transport: dbg.transport }));
   else if(dbg.listen) {
     const argv = ['/usr/bin/env', `QUICKJS_DEBUG_ADDRESS=127.0.0.1:${port}`, dbg.interpreter, dbg.program, ...dbg.programArgs];
@@ -692,7 +695,7 @@ function StartDAP(dbg) {
     /* launch without an explicit address: use a port of our own, since the fixed default
        would be shared with other (stale) adapters — the listener sets SO_REUSEPORT, so the
        engine could end up connecting to the wrong one */
-    else if(defaultListen && dbg.address == '127.0.0.1:9901') dbg.address = `127.0.0.1:${20000 + (getpid() % 40000)}`;
+    else if(!defaultListen) dbg.address ??= DEFAULT_ADDRESS;
     dbg.listen = typeof args.listen == 'boolean' ? args.listen : defaultListen;
     if(args.interpreter) dbg.interpreter = args.interpreter;
     if(args.cwd) dbg.cwd = args.cwd;
@@ -818,7 +821,8 @@ function Usage(name) {
        ${name} [OPTIONS] attach PID        (also: --pid PID, --pid=PID)
 
   -m, --mode MODE       repl | server | gui | dap  (default: repl)
-  -a, --address ADDR    engine debug address (default: 127.0.0.1:9901)
+  -a, --address ADDR    engine debug address (default: a port of our own for
+                        a spawned debuggee, 127.0.0.1:9901 with -e)
   -l, --listen          listen on ADDR, engine connects out (default)
   -c, --connect         engine listens on ADDR, debugger connects
   -e, --external        don't spawn the debuggee: "run" waits for (-l) or
@@ -865,7 +869,7 @@ function main(...args) {
   let interpreter = name.startsWith('qjsm') ? 'qjsm' : 'qjs';
 
   let mode = 'repl',
-    address = '127.0.0.1:9901',
+    address = null,
     listen = true,
     external = false,
     transport = SocketTransport,

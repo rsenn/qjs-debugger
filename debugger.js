@@ -26,8 +26,11 @@ import { exit, out as stdout } from 'std';
 import { TextDecoder } from 'textcode';
 import inspect from 'inspect';
 import process from 'process';
-import { EngineConnection, StartEngine } from './engine-connection.js';
+import { EngineConnection, OwnAddress, StartEngine } from './engine-connection.js';
 import { SocketTransport } from './transport.js';
+
+/* where an externally started engine is expected, the address users type by hand */
+export const DEFAULT_ADDRESS = '127.0.0.1:9901';
 
 /* sockets' AsyncSocket looks its read/write handlers up on the global object */
 globalThis.io ??= io;
@@ -158,7 +161,7 @@ export class Debugger {
   echoSourceLine = true; /* print the stopped-at source line (off in GUI: the source pane shows it) */
   echoDisplays = true; /* print auto-displays at every stop (off in GUI: the watches pane shows them) */
 
-  constructor({ interpreter = 'qjs', address = '127.0.0.1:9901', listen = true, transport = SocketTransport, quiet = false, captureOutput = quiet } = {}) {
+  constructor({ interpreter = 'qjs', address = null, listen = true, transport = SocketTransport, quiet = false, captureOutput = quiet } = {}) {
     this.captureOutput = captureOutput; /* library (quiet) use has no terminal to inherit: captured by default */
     this.interpreter = interpreter;
     this.address = address;
@@ -485,6 +488,10 @@ export class Debugger {
 
     const args = [this.program, ...this.programArgs];
 
+    /* without an address of the user's, a spawned debuggee gets a port of our own */
+    const pick = this.address == null && !this.external;
+    if(this.external) this.address ??= DEFAULT_ADDRESS;
+
     const spawnEngine = () => {
       const { child } = StartEngine(args, this.address, {
         listen: !this.listen,
@@ -503,29 +510,37 @@ export class Debugger {
       }
     };
 
-    try {
-      if(this.external) {
-        /* placeholder so the rest of the model treats us as "running" */
-        this.child = { external: true };
-        if(this.listen) {
-          this.print(`Waiting for a debuggee to connect to ${this.address}`);
-          this.print(`  (start it with QUICKJS_DEBUG_ADDRESS=${this.address})`);
-          this.connection = await EngineConnection.accept(this.address, { transport: this.transport });
+    for(let tries = 0; ; tries++) {
+      if(pick) this.address = OwnAddress();
+
+      try {
+        if(this.external) {
+          /* placeholder so the rest of the model treats us as "running" */
+          this.child = { external: true };
+          if(this.listen) {
+            this.print(`Waiting for a debuggee to connect to ${this.address}`);
+            this.print(`  (start it with QUICKJS_DEBUG_ADDRESS=${this.address})`);
+            this.connection = await EngineConnection.accept(this.address, { transport: this.transport });
+          } else {
+            this.connection = await EngineConnection.connect(this.address, { transport: this.transport });
+          }
+        } else if(this.listen) {
+          /* the engine connects out without retrying: spawn it only once
+             the transport reports the listener is bound */
+          this.connection = await EngineConnection.accept(this.address, { transport: this.transport, listening: spawnEngine });
         } else {
+          spawnEngine();
           this.connection = await EngineConnection.connect(this.address, { transport: this.transport });
         }
-      } else if(this.listen) {
-        /* the engine connects out without retrying: spawn it only once
-           the transport reports the listener is bound */
-        this.connection = await EngineConnection.accept(this.address, { transport: this.transport, listening: spawnEngine });
-      } else {
-        spawnEngine();
-        this.connection = await EngineConnection.connect(this.address, { transport: this.transport });
+      } catch(err) {
+        this.child?.kill?.();
+        this.child = null;
+        /* a port of ours that somebody else holds: the listener fails before anything is spawned */
+        if(!pick || tries >= 9) throw err;
+        continue;
       }
-    } catch(err) {
-      this.child?.kill?.();
-      this.child = null;
-      throw err;
+
+      break;
     }
 
     this.#closed = new Promise(resolve => {

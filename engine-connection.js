@@ -15,6 +15,7 @@
  */
 
 import { spawn } from 'child_process';
+import { getpid } from 'os';
 import { TextDecoder, TextEncoder } from 'textcode';
 import { FrameDecoder, frameMessage } from './codec.js';
 import { DebugSession } from './session.js';
@@ -114,6 +115,15 @@ export class EngineConnection {
     this.onclose = () => (session.abort('engine connection closed'), prevClose?.());
     return session;
   }
+}
+
+let ownPorts = 0;
+
+/* an address for a debuggee we spawn ourselves: a fixed one would be shared with every other session,
+   and the listener sets SO_REUSEPORT, so a debuggee could connect to the wrong debugger */
+export function OwnAddress() {
+  /* below the kernel's range for client ports (32768 and up) */
+  return `127.0.0.1:${20000 + ((getpid() + ownPorts++ * 1009) % 12000)}`;
 }
 
 /**

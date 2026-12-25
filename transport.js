@@ -74,7 +74,10 @@ export class SocketTransport {
 
     server.setsockopt(SOL_SOCKET, SO_REUSEADDR, [1]);
     server.setsockopt(SOL_SOCKET, SO_REUSEPORT, [1]);
-    server.bind(addr);
+    if(server.bind(addr) < 0) {
+      server.close();
+      throw new Error(`SocketTransport: cannot listen on ${address}, is the port taken?`);
+    }
     server.listen(5);
     listening?.();
 

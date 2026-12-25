@@ -21,6 +21,7 @@
  */
 
 import { DebugSession } from './session.js';
+import { OwnAddress } from './engine-connection.js';
 
 const RESUMING = new Set(['continue', 'next', 'stepIn', 'stepOut']);
 
@@ -103,7 +104,7 @@ export class DebuggerServerAdapter {
   }
 
   /** Spawn an interpreter and connect to its debug port. */
-  async launch(args, address = '127.0.0.1:9901', options = {}) {
+  async launch(args, address = OwnAddress(), options = {}) {
     if(!this.launchFn) throw new Error('DebuggerServerAdapter: no launch function injected (pass { launch: StartEngine })');
     const { child } = this.launchFn(args, address, {
       listen: true,
