@@ -101,6 +101,20 @@ wait "$target" 2>/dev/null
 case $out in *"no SIGUSR1 handler"*) [ $alive = yes ] && check attach-pid-no-handler ok || check attach-pid-no-handler bad "(process was killed)" ;; *) check attach-pid-no-handler bad "($out)" ;; esac
 rm -f "$here/pid.dbg"
 
+# breakpoints in a frame that was already running when the debugger attached (quickjs patch 019)
+printf 'let i = 0, j = 0;\nfor(;;) {\n  i++;\n  j++;\n}\n' > "$here/spin.js"
+printf 'break spin.js:3\ncontinue\nkill\n' > "$here/spin.dbg"
+cd "$here" || exit 2
+"$interp" spin.js > /dev/null 2>&1 &
+target=$!
+sleep 1
+out=$(timeout 20 qjsm "$root/qjs-debugger.js" --plain --timeout 10 --pid "$target" -x spin.dbg 2>&1)
+kill "$target" 2>/dev/null
+wait "$target" 2>/dev/null
+case $out in *"Breakpoint 1, "*"at spin.js:3"*) check attach-running ok ;; *) check attach-running bad "($out)" ;; esac
+rm -f spin.js spin.dbg
+cd "$here/cases" || exit 2
+
 # DAP adapter and server mode
 if timeout 60 qjsm "$here/dap-client.js" "$interp" > /dev/null; then check dap ok; else check dap bad "(run: qjsm test/dap-client.js)"; fi
 if timeout 150 qjsm "$here/dap-features.js" "$interp" > /dev/null; then check dap-features ok; else check dap-features bad "(run: qjsm test/dap-features.js; needs an engine with patches 011 and 012)"; fi

@@ -1,3 +1,19 @@
-- attach by pid: a process that is mostly idle (waiting in the event loop) opens its listener only after thousands of function calls or loop turns, since the engine polls the signal from its interrupt counter (quickjs js_debugger_poll_signal); the debugger gives up after 5s.
-- a module with imports stops on line 1 (its link step) at 'start', 'starti' and a breakpoint on line 1, and
-  'next' from that entry stop goes into line 1 of the imported module (qjs and qjsm, 2026-12-25).
+- attach-idle-listener (../quickjs/quickjs-debugger.c:1317): attaching by pid to a mostly idle process times out
+  after 5s; the engine polls the signal from its interrupt counter, so the listener opens only after thousands of
+  calls or loop turns.
+
+    qjsm -e 'setInterval(() => {}, 1000)'   # then: qjs-debugger attach PID
+
+- module-entry-line-1 (../quickjs/quickjs.c:30828): a module with imports stops on line 1 (its link step) at
+  start, starti and a breakpoint on line 1, and next from that entry stop goes into line 1 of the import.
+
+    /* comment */
+    import { f } from './lib.js';
+    f();
+
+- loop-single-line-breakpoint (../quickjs/quickjs.c:61895): a breakpoint in a loop whose body is one line stops
+  once; continue never stops there again, launched or attached (2026-12-25).
+
+    for(;;) {
+      i++;   // break here, run, continue
+    }

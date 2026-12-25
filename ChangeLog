@@ -1,0 +1,11 @@
+2026-12-25  Roman Senn  <roman.l.senn@gmail.com>
+
+	* test/run.sh: New test: a breakpoint in a loop that was running when
+	the debugger attached.  Needs quickjs patch 019.
+
+	* CLAUDE.md: Rules for TODO.md, BUGS and ChangeLog.
+
+	* TODO.md: Renamed from TODO; jump is postponed.
+
+	* BUGS: Entries in the name (file:line) format.  New: breakpoints in
+	already running frames after an attach never stop.

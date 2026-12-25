@@ -8,7 +8,7 @@ A gdb-style source-level debugger for QuickJS (rsenn fork), written in JavaScrip
 
 There is no bundler, no test runner, no lint config, and no `npm install` step — the code runs directly on QuickJS, and JS here targets that engine, not Node.
 
-`TODO` and `BUGS` are plain lowercase-entry text files in the repo root — the roadmap and known bugs, respectively. Each entry is a line starting with `-`. Check them for planned work or known issues; add entries the same way when asked to note something down. Newly discovered bugs go at the end of `BUGS`.
+`TODO.md`, `BUGS` and `ChangeLog` in the repo root are the roadmap, the known bugs and the history of changes. Check the first two for planned work and known issues; their rules are under "TODO.md, BUGS and ChangeLog".
 
 ## Building / running
 
@@ -75,6 +75,24 @@ Two independent axes, both configurable from the CLI and from VS Code launch con
 - **direction**: debugger listens and the engine connects out (default, `-l`), or the engine listens and the debugger connects (`-c`).
 
 When touching connection setup, changes usually need to work symmetrically for both transports and both directions — check `transport.js` and `engine-connection.js` together.
+
+## TODO.md, BUGS and ChangeLog
+
+`TODO.md`: one `-` entry per open item. Whenever work changes what an entry describes (done, partly done, harder than described, a new gap), update it in the same task; delete finished entries. Postponed items go under `## Postponed`. For the global "Track detours" rule this is the task list: put the open threads under `## Open threads` and mark the one in progress.
+
+`BUGS`: append a newly discovered bug at the end as soon as it is found, without being asked, and check at the end of a task that everything noticed is logged. Plain lowercase text without back-quotes, a sentence or two, always with the source location:
+
+    - <canonical-name> (<file>:<line>): <what is broken and how it was confirmed>
+
+        <code that triggers it, or a one-line note>
+
+`canonical-name` is a short kebab-case handle. Remove the entry once the bug is fixed; the history belongs in the commit message and `ChangeLog`.
+
+`ChangeLog`: every change of the project is recorded in GNU style, in the same task, newest first:
+
+- header `YYYY-MM-DD  Author Name  <email>` (two spaces between the fields); reuse it for the same date and author
+- entries start with a TAB, `* file (function): what changed.`, continuation lines also indented by a TAB; several files or functions of one change share an entry; a new one is written `New.`
+- say what the change does and why, not how it was found; one entry per logical change, separated by a blank line; wrap at 75 columns
 
 ## Git commits
 

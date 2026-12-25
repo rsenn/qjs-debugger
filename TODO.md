@@ -1,6 +1,9 @@
 - later: disassembly view with stepi, memory view, expandable tooltips and watch values.
 - web UI: touch and input methods are only tested with synthetic events in headless browsers, not on a real touch
   screen or with a real IME.
-- jump: no way to set the pc of a frame; needs the per-function stack depth table described for goto in the
-  quickjs TODO.md.
 - attach by pid without /proc (lsof/ss): only the parsers are tested, not tried on macOS or BSD.
+
+## Postponed
+
+- jump (set the pc of a frame): not wanted for now (2026-12-25). Notes for it are under goto in the quickjs
+  TODO.md.
