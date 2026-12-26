@@ -1637,7 +1637,8 @@ export class Debugger {
 
     const frame = this.stack[this.currentFrame]?.id ?? 0;
     const body = await this.session.evaluate(expr, frame);
-    const text = `${body?.result ?? body?.value ?? inspect(body, { colors: false })}`;
+    /* an object without a prototype has no string form */
+    const text = `${body?.result ?? body?.value ?? (body?.type == 'object' ? '[object Object]' : inspect(body, { colors: false }))}`;
     const type = body?.type ?? 'undefined';
     let value = text;
 
@@ -1659,12 +1660,103 @@ export class Debugger {
 
     /* the engine reports a thrown exception as an ordinary object result */
     const exception = type == 'object' && /^[A-Za-z]*Error\b/.test(text);
-    return { value, text, type, ...(exception ? { exception } : {}) };
+    const ref = body?.variablesReference;
+    return { value, text, type, ...(ref ? { ref } : {}), ...(exception ? { exception } : {}) };
   }
 
   /** an eval() result as a command-result payload (`type` is taken by the record) */
   static valueResult(expr, { value, text, type, exception }) {
     return { expr, value, text, valueType: type, ...(exception ? { exception } : {}) };
+  }
+
+  /** functions come from the engine as their source text */
+  static isFunctionText(text) {
+    return /^(async\b|function\b|class\b)|^[^\n[{]*\([^)]*\)\s*(\{|=>)/.test(text);
+  }
+
+  /** an object's text as print shows it: a copy of its members, through inspect() */
+  async #objectText({ text, type, ref, exception }) {
+    /* a function on its own is best shown as its source */
+    if(type != 'object' || !ref || exception || Debugger.isFunctionText(text)) return text;
+
+    try {
+      const copy = await this.#mirror({ value: text, type, variablesReference: ref }, 0, new Map());
+
+      const out = inspect(copy, { colors: false, depth: 10, compact: -3, breakLength: 80 });
+
+      /* inspect puts each item of a long array on its own line: fill up lines of numbers */
+      return out.replace(/^( +)-?[\d.]+,(\n\1-?[\d.]+,?)+$/gm, (run, indent) => indent + run.trim().split(/\s+/).join(' ').replace(/(.{1,72})(?: |$)/g, `$1\n${indent}`).trimEnd());
+    } catch(e) {
+      return text;
+    }
+  }
+
+  /**
+   * rebuild a debuggee value from the protocol's variables, so it can be
+   * inspected here; `seen` maps references to copies and keeps cycles
+   */
+  async #mirror({ name, value, type, variablesReference: ref }, depth, seen) {
+    const opaque = text => ({ [Symbol.for('quickjs.inspect.custom')]: () => text });
+    const functionText = () => opaque(name === undefined ? value : `[Function: ${name}]`);
+
+    if(type == 'string') return value;
+    if(type == 'boolean') return value == 'true';
+    if(type == 'null') return null;
+    if(type == 'undefined') return undefined;
+    if(type != 'object') return opaque(value ?? 'Symbol()');
+
+    if(value !== undefined && Debugger.isFunctionText(value)) return functionText();
+
+    if(seen.has(ref)) return seen.get(ref);
+
+    const length = /^Array \((\d+)\)$/.exec(value)?.[1];
+    /* no string form at all: Object.create(null), a module namespace */
+    const tag = value === undefined ? 'Object' : /^\[object (\w+)\]$/.exec(value)?.[1];
+
+    /* each object costs a request, and display repeats them at every stop */
+    if(depth >= 3 || seen.size >= 200) return opaque(length ? `[Array(${length})]` : tag ? `[${tag}]` : value);
+
+    /* a typed array's text is its elements: fetch no more than are shown */
+    const typed = !tag && /^-?[\w.]+(,-?[\w.]+)*$/.test(value) ? value.split(',').length : undefined;
+    const items = length !== undefined ? +length : typed;
+
+    if(items !== undefined) {
+      const array = [];
+      seen.set(ref, array);
+      const count = Math.min(items, 100);
+
+      if(count)
+        for(const item of await this.session.variables(ref, { filter: 'indexed', start: 0, count })) array.push(await this.#mirror(item, depth + 1, seen));
+
+      if(items > count) array.push(opaque(`... ${items - count} more items`));
+      return array;
+    }
+
+    const members = await this.session.variables(ref);
+
+    const has = key => members.some(m => m.name == key);
+
+    /* functions the pattern misses (x => x, computed method names) */
+    if(!tag && has('length') && has('name')) return functionText();
+
+    /* an Error reads better as its message than as message and stack */
+    if(/^\w*Error\b/.test(value) && has('stack')) return opaque(value);
+
+    /* a Date, RegExp or Map has nothing of its own to show: keep the engine's text */
+    if(tag != 'Object' && members.every(m => m.name == 'lastIndex')) {
+      const text = opaque(value);
+      seen.set(ref, text);
+      return text;
+    }
+
+    const object = {};
+    seen.set(ref, object);
+
+    for(const member of members.slice(0, 100))
+      Object.defineProperty(object, member.name, { value: await this.#mirror(member, depth + 1, seen), enumerable: true, configurable: true });
+
+    if(members.length > 100) object['...'] = opaque(`${members.length - 100} more properties`);
+    return object;
   }
 
   async cmdPrint(arg) {
@@ -1676,7 +1768,7 @@ export class Debugger {
 
     const r = await this.eval(arg);
     const n = ++this.valueCounter;
-    this.print(`$${n} = ${r.text}`);
+    this.print(`$${n} = ${await this.#objectText(r)}`);
     return { n, ...Debugger.valueResult(arg, r) };
   }
 
@@ -1688,7 +1780,7 @@ export class Debugger {
     if(!this.#requireStopped()) return;
 
     const r = await this.eval(arg);
-    this.print(r.text);
+    this.print(await this.#objectText(r));
     return Debugger.valueResult(arg, r);
   }
 
@@ -1700,7 +1792,7 @@ export class Debugger {
     if(!this.#requireStopped()) return;
 
     const r = await this.eval(arg);
-    if(r.type != 'undefined') this.print(`$${++this.valueCounter} = ${r.text}`);
+    if(r.type != 'undefined') this.print(`$${++this.valueCounter} = ${await this.#objectText(r)}`);
     return Debugger.valueResult(arg, r);
   }
 
@@ -1736,13 +1828,15 @@ export class Debugger {
   }
 
   async #showDisplay(d) {
-    let value;
+    let value, text;
     try {
-      value = await this.#evalExpression(d.expr);
+      const r = await this.eval(d.expr);
+      value = r.text;
+      text = await this.#objectText(r);
     } catch(e) {
-      value = `<error: ${e.message}>`;
+      value = text = `<error: ${e.message}>`;
     }
-    this.print(`${d.num}: ${d.expr} = ${value}`);
+    this.print(`${d.num}: ${d.expr} = ${text}`);
     return value;
   }
 

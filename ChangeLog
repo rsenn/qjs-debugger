@@ -1,3 +1,14 @@
+2026-12-26  Roman Senn  <roman.l.senn@gmail.com>
+
+	* debugger.js (Debugger#objectText, Debugger#mirror,
+	Debugger.isFunctionText): New.
+	(Debugger#cmdPrint, cmdEval, cmdCall, showDisplay): show the members of
+	an object: its copy is rebuilt from the engine's variables and printed
+	with inspect(), three levels deep and 100 entries each.
+	(Debugger#eval): also return the variables reference.
+
+	* test/cases/print-object.*: New test.
+
 2026-12-25  Roman Senn  <roman.l.senn@gmail.com>
 
 	* BUGS: New: two kinds of locals that print cannot see.

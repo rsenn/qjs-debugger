@@ -1,0 +1,13 @@
+break print-object.js:3
+run
+print o
+print o.f
+print o.g
+print o.ta
+print o.big
+print o.bare
+print o.err
+set var o.arr = Array.from({ length: 40 }, (_, i) => i)
+print o.arr
+display o.p
+continue
