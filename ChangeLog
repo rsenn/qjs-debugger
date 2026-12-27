@@ -1,5 +1,9 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* test/cases/block-eval.*: New case (quickjs patch 031).
+	* test/cases/module-shadow.expected: The block local is found now.
+	* BUGS: Remove eval-sibling-block-local.
+
 	* test/cases/module-entry.*: New case: the entry stop of a module with an
 	import (quickjs patch 030).
 	* test/server-client.py: The entry is at the first statement: step from

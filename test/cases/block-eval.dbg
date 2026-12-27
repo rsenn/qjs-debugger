@@ -1,0 +1,21 @@
+break 6
+break 10
+break 15
+break 19
+break 22
+run
+print x
+continue
+print y
+print x
+continue
+print z
+continue
+print z
+continue
+print z
+continue
+print z
+continue
+print x
+continue

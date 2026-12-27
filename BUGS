@@ -1,8 +1,3 @@
-- eval-sibling-block-local (../quickjs/quickjs.c:62325): stopped in a block, its variables are not defined to print
-  when a later block of the function declares variables of its own (2026-12-25).
-
-    { let x = 2; x++; } { let y = 3; }   // break on x++, print x
-
 - eval-enclosing-function-local (../quickjs/quickjs.c:62167): a variable of an enclosing function that the stopped
   function does not use is not defined to print (2026-12-25).
 

@@ -1,0 +1,50 @@
+(qjs-dbg) break 6
+Breakpoint 1 at block-eval.js:6
+(qjs-dbg) break 10
+Breakpoint 2 at block-eval.js:10
+(qjs-dbg) break 15
+Breakpoint 3 at block-eval.js:15
+(qjs-dbg) break 19
+Breakpoint 4 at block-eval.js:19
+(qjs-dbg) break 22
+Breakpoint 5 at block-eval.js:22
+(qjs-dbg) run
+Starting program: qjsm block-eval.js
+Breakpoint 1, g () at block-eval.js:6
+6	    x++;
+(qjs-dbg) print x
+$1 = 2
+(qjs-dbg) continue
+Breakpoint 2, g () at block-eval.js:10
+10	    y++;
+(qjs-dbg) print y
+$2 = 3
+(qjs-dbg) print x
+$3 = 100
+(qjs-dbg) continue
+Breakpoint 3, g () at block-eval.js:15
+15	      z;
+(qjs-dbg) print z
+$4 = 10
+(qjs-dbg) continue
+Breakpoint 4, g () at block-eval.js:19
+19	      z;
+(qjs-dbg) print z
+$5 = 20
+(qjs-dbg) continue
+Breakpoint 3, g () at block-eval.js:15
+15	      z;
+(qjs-dbg) print z
+$6 = 11
+(qjs-dbg) continue
+Breakpoint 4, g () at block-eval.js:19
+19	      z;
+(qjs-dbg) print z
+$7 = 21
+(qjs-dbg) continue
+Breakpoint 5, g () at block-eval.js:22
+22	  x++;
+(qjs-dbg) print x
+$8 = 100
+(qjs-dbg) continue
+[Inferior (process N) exited normally]
