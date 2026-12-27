@@ -1,5 +1,10 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* BUGS: New: this of a caller frame, symbol and bigint values.
+	* TODO.md: entries of Map and Set, break with a scope:name.
+	* README.md, doc/json-protocol.md: describe print of objects and the new
+	info listings and search; return is available.
+
 	* debugger.js (Debugger#cmdInfo): New info sources: the program and
 	the files it imports.
 	* doc/json-protocol.md, README.md: document it.

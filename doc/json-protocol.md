@@ -112,10 +112,15 @@ A failed command gives `{"type":"result","command":"print","ok":false,"error":"T
 | `define NAME` | collect lines up to `end`; `NAME ARG...` runs them (`$arg0`.., `$argc`) |
 | `set var NAME = EXPR` | assign in the selected frame (also: `print NAME = EXPR`) |
 | `echo TEXT` | print TEXT, `\n` and `\t` escapes |
-| `info source`, `info program` | current file and program state, exit status |
+| `print EXPR` | an object is shown with its members, three levels deep and 100 entries each; records keep the engine's `text` |
+| `info locals`, `info closure` | the variables of the selected frame, and those its function captures |
+| `info globals [all]` | the globals the program defined (`all`: the built-ins too); also `info variables` |
+| `info functions [TEXT]` | the functions of the sources whose name contains TEXT |
+| `search TEXT` | lines containing TEXT in the program and its imports, at most 200; ignores case unless TEXT has capitals |
+| `info source`, `info sources`, `info program` | current file, the program's files, program state and exit status |
 | `quit [CODE]` | exit the debugger with CODE |
 
-Not available: `return` (the engine has no forced return) and hardware watchpoints.
+Not available: hardware watchpoints.
 
 ## Library
 
