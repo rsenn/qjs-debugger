@@ -1,5 +1,16 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* qjs-debugger.js (Serve, main): New option --serve [HOST:]PORT, run
+	a program in its own terminal with the engine waiting for a debugger,
+	like gdbserver; -r/--remote debugs it from another one.
+	* debugger.js (Debugger#cmdTarget, setRemote): New command target
+	remote. (Debugger#toProgramEntry): a remote debuggee stops at the
+	first statement of its script, which the engine names.
+	* engine-connection.js (RemoteAddress): New.
+	* test/run.sh: cases for both.
+	* README.md: document remote debugging.
+	* BUGS: an idle debuggee does not pause; a busy port aborts it.
+
 	* test/dap-features.js, test/cases/running.js, test/cases/timers.js:
 	New cases: pause and breakpoints reach a running program, and an
 	attached program runs at about full speed (quickjs patch 025).

@@ -126,6 +126,13 @@ export function OwnAddress() {
   return `127.0.0.1:${20000 + ((getpid() + ownPorts++ * 1009) % 12000)}`;
 }
 
+/* "PORT", ":PORT" or "HOST:PORT" of a remote debuggee; without a host it is this machine, since
+   whoever reaches the port can evaluate code in the process. null when `spec` is none of these */
+export function RemoteAddress(spec) {
+  const m = /^(?:([^:\s]*):)?(\d+)$/.exec(spec ?? '');
+  return m && +m[2] > 0 && +m[2] < 65536 ? `${m[1] || '127.0.0.1'}:${m[2]}` : null;
+}
+
 /**
  * Spawn a QuickJS interpreter with the debugger armed.
  * listen=true  → engine listens on `address` (QUICKJS_DEBUG_LISTEN_ADDRESS), we connect to it

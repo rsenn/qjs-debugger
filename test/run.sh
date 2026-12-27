@@ -82,6 +82,23 @@ wait
 grep -q '^\$1 = 20' "$here/attach2.out" && grep -q 'f () at f.js:3' "$here/attach2.out" && check attach-connect ok || check attach-connect bad "(see test/attach2.out)"
 rm -f "$here/attach.dbg" "$here/attach1.out" "$here/attach2.out"
 
+# gdbserver style: --serve runs the program (its own arguments and exit status), -r and "target
+# remote" debug it from another terminal; without a SCRIPT the engine names it
+printf "import * as std from 'std';\nfunction f(x) {\n  return x + 1;\n}\nstd.out.puts(scriptArgs[1] + ' ' + f(1) + '\\\\n');\nstd.exit(3);\n" > "$here/serve.js"
+(cd "$here" && { dbg --serve 9933 serve.js -v > serve.out 2> serve.err; echo "status $?" >> serve.out; }) &
+sleep 1.5
+printf 'break serve.js:3\nrun\nprint x\ncontinue\n' | (cd "$here" && dbg -r 9933 --plain > serve1.out 2>&1)
+wait
+grep -q '^\$1 = 1' "$here/serve1.out" && grep -q 'f () at serve.js:3' "$here/serve1.out" && grep -q '^-v 2' "$here/serve.out" &&
+  grep -q '^status 3' "$here/serve.out" && check serve-remote ok || check serve-remote bad "(see test/serve.out, serve1.out)"
+(cd "$here" && dbg --serve 127.0.0.1:9934 serve.js > serve.out 2> serve.err) &
+sleep 1.5
+printf 'target remote 9934\ntarget remote 9934\nlist\ncontinue\n' | (cd "$here" && dbg --plain > serve1.out 2>&1)
+wait
+grep -q '^<anonymous> () at serve.js:1' "$here/serve1.out" && grep -q 'Use "kill" first' "$here/serve1.out" && grep -q "return x + 1" "$here/serve1.out" &&
+  check target-remote ok || check target-remote bad "(see test/serve1.out)"
+rm -f "$here/serve.js" "$here/serve.out" "$here/serve.err" "$here/serve1.out"
+
 # attach by pid: signal a process, find its new listener, connect (a stand-in target; the real
 # runtime needs the quickjs patch 010-sigusr1-ephemeral-port). Refuses a pid without a handler.
 printf 'quit\n' > "$here/pid.dbg"

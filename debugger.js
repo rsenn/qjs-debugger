@@ -27,7 +27,7 @@ import { TextDecoder } from 'textcode';
 import inspect from 'inspect';
 import process from 'process';
 import { outline } from './gui/outline.js';
-import { EngineConnection, OwnAddress, StartEngine } from './engine-connection.js';
+import { EngineConnection, OwnAddress, StartEngine, RemoteAddress } from './engine-connection.js';
 import { SocketTransport } from './transport.js';
 
 /* where an externally started engine is expected, the address users type by hand */
@@ -170,6 +170,7 @@ export class Debugger {
     this.transport = transport;
     this.attached = false; /* attached to a running process by pid: `run` can only continue it */
     this.external = false; /* don't spawn the debuggee: wait for (or connect to) a process started elsewhere */
+    this.remote = false; /* that process has not run yet: it waits for us (target remote) */
     this.cwd = null; /* engine child's working directory; null: inherit ours */
 
     if(quiet) {
@@ -249,6 +250,7 @@ export class Debugger {
     run: ['cmdRun', 'run -- start the debugged program (r)', false],
     start: ['cmdStart', 'start -- run to a temporary breakpoint on main() (or the first statement)', false],
     starti: ['cmdStarti', 'starti -- run and stop at program entry', false],
+    target: ['cmdTarget', 'target remote [HOST:]PORT -- debug a process started with --serve', false],
     break: ['cmdBreak', 'break [FILE:]LINE | FUNCTION | Class.prototype.method [if EXPR] -- set breakpoint (b)', false],
     trace: ['cmdTrace', 'trace LOCATION [if EXPR] [-- TEXT] -- print TEXT ({expr} is replaced by its value) at LOCATION and keep running', false],
     tbreak: ['cmdTbreak', 'tbreak LOCATION [if EXPR] -- set a one-shot breakpoint', false],
@@ -576,8 +578,15 @@ export class Debugger {
    * arrived at: `entry` itself when nothing had to be done, null when the debuggee ended.
    */
   async toProgramEntry(entry) {
+    /* a remote debuggee was started elsewhere: the engine knows the name of its script */
+    if(this.remote) {
+      const body = await this.session.evaluate('scriptArgs[0]').catch(() => null);
+      const name = body?.result ?? body?.value;
+      if(typeof name == 'string' && exists(name)) this.program = name;
+    }
+
     const { program } = this;
-    if(!program || this.external || !exists(program)) return entry;
+    if(!program || (this.external && !this.remote) || !exists(program)) return entry;
 
     const inProgram = f => !!f?.filename && (f.filename == program || resolve(f.filename) == resolve(program));
     const [top] = await this.session.stackTrace();
@@ -1120,9 +1129,33 @@ export class Debugger {
     return { program: this.program };
   }
 
-  /** attached by pid: the process is already running, so run/start mean continue */
+  /**
+   * cmdTarget: `target remote [HOST:]PORT`, debug a process that waits for us (--serve, or
+   * QUICKJS_DEBUG_LISTEN_ADDRESS); stops at its first statement, then `continue` runs it.
+   */
+  async cmdTarget(arg) {
+    const address = RemoteAddress(/^(?:extended-)?remote\s+(\S+)$/.exec(arg.trim())?.[1]);
+    if(!address) {
+      this.#fail('usage: target remote [HOST:]PORT');
+      return;
+    }
+    if(this.session) {
+      this.#fail('A program is being debugged. Use "kill" first.');
+      return;
+    }
+
+    this.setRemote(address);
+    return this.cmdStarti('');
+  }
+
+  /** setRemote: the next start connects to the process waiting on `address` */
+  setRemote(address) {
+    Object.assign(this, { address, listen: false, external: true, remote: true, attached: true });
+  }
+
+  /** attached to a process: it is already, so run/start mean continue */
   #attachedContinue() {
-    this.print('Attached to a running process: continuing (run and start only launch a program).');
+    this.print('Attached to a process: continuing (run and start only launch a program).');
     return this.cmdContinue();
   }
 

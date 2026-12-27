@@ -11,6 +11,17 @@
     import { f } from './lib.js';
     f();
 
+- pause-idle-debuggee (../quickjs/quickjs-debugger.c:1916): the engine looks for requests only every
+  10000 checks, so interrupt or a new breakpoint does not reach a program that waits for input until it has
+  run that much; seen with --serve and a key loop, 12 keys after ^C did not stop it.
+
+    for(;;) { os.read(0, buf, 0, 1); }   // continue, then ^C in the debugger
+
+- serve-port-busy (../quickjs/quickjs-debugger-transport-unix.c:196): a listen address that is taken aborts
+  the debuggee with an assertion instead of an error message.
+
+    QUICKJS_DEBUG_LISTEN_ADDRESS=127.0.0.1:PORT qjsm app.js   # PORT in use
+
 - eval-sibling-block-local (../quickjs/quickjs.c:62325): stopped in a block, its variables are not defined to print
   when a later block of the function declares variables of its own (2026-12-25).
 
