@@ -21,6 +21,6 @@ top = 1
 #1 <anonymous> () at scopes.js:5
 5	outer()(1);
 (qjs-dbg) info locals
-this = [unsupported type]
+No locals.
 (qjs-dbg) continue
 [Inferior (process N) exited normally]

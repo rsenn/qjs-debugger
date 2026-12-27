@@ -20,15 +20,3 @@
   function does not use is not defined to print (2026-12-25).
 
     function outer() { let count = 100; return () => 2; }   // break in the arrow, print count
-
-- caller-frame-this (../quickjs/quickjs.c:62061): info locals of a caller frame shows a this that is not the
-  frame's: it is read past the end of the locals, so it is whatever lies there (2026-12-27).
-
-    function f() { const h = {}; return h; }   // break on return, up, info locals
-    f();
-
-- symbol-bigint-values (../quickjs/quickjs-debugger.c:162): a symbol is sent without type and value, so print
-  shows { variablesReference: 0 } and info locals undefined; a bigint is sent as integer and loses its n
-  (2026-12-27).
-
-    const n = 10n, s = Symbol('tag');   // print n, print s

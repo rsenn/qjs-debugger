@@ -1,5 +1,17 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* debugger.js (Debugger.truthy): a condition of 0n is false, for an
+	engine that sends bigint values as their own type.
+	* gui/vars-pane.js (valueColor): colour a bigint as a number.
+	* doc/json-protocol.md: say how bigint and symbol values are given.
+
+	* BUGS: Remove caller-frame-this and symbol-bigint-values, fixed in
+	quickjs aca76b4.
+
+	* test/cases/values.*: New test; needs an engine with the symbol and
+	bigint types.
+	* test/cases/scopes.expected: a caller frame has no bogus this.
+
 	* BUGS: New: this of a caller frame, symbol and bigint values.
 	* TODO.md: entries of Map and Set, break with a scope:name.
 	* README.md, doc/json-protocol.md: describe print of objects and the new

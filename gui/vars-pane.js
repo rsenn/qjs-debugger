@@ -27,7 +27,7 @@ const SECTIONS = [
 function valueColor({ type, value }) {
   const str = String(value);
   if(type == 'string' || /^["']/.test(str)) return colors.valString;
-  if(type == 'integer' || type == 'float' || type == 'number' || /^-?[\d.]+$/.test(str)) return colors.valNumber;
+  if(type == 'integer' || type == 'float' || type == 'number' || type == 'bigint' || /^-?[\d.]+n?$/.test(str)) return colors.valNumber;
   if(/^(true|false|null|undefined)$/.test(str)) return colors.valKeyword;
   return colors.valObject;
 }

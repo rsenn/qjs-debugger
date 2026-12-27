@@ -1,0 +1,22 @@
+(qjs-dbg) break values.js:4 if z
+Breakpoint 1 at values.js:4 if z
+(qjs-dbg) break values.js:4 if n
+Breakpoint 2 at values.js:4 if n
+(qjs-dbg) run
+Starting program: qjsm values.js
+Breakpoint 2, f () at values.js:4
+4	  return h;
+(qjs-dbg) print n
+$1 = 10n
+(qjs-dbg) print s
+$2 = Symbol(tag)
+(qjs-dbg) print h
+$3 = { n: 10n, s: Symbol(tag) }
+(qjs-dbg) up
+#1 <anonymous> () at values.js:6
+6	for(let i = 0; i < 2; i++) f();
+(qjs-dbg) info locals
+i = 0
+(qjs-dbg) delete
+(qjs-dbg) continue
+[Inferior (process N) exited normally]

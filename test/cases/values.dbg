@@ -1,0 +1,10 @@
+break values.js:4 if z
+break values.js:4 if n
+run
+print n
+print s
+print h
+up
+info locals
+delete
+continue

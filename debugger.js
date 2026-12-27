@@ -701,6 +701,8 @@ export class Debugger {
       case 'integer':
       case 'float':
         return +v != 0 && v != 'NaN';
+      case 'bigint':
+        return v != '0n';
       case 'string':
         return v !== '';
       default:

@@ -75,7 +75,7 @@ Result payloads by command:
 | `break` `tbreak` `trace` `condition` | `breakpoint: { num, file, line, spec, condition?, temp?, trace?, text?, hits?, disabled?, ignore? }` |
 | `watch` | `watchpoint: { num, expr, value? }` |
 | `delete` | `deleted: [num]` |
-| `print` `eval` `call` `set var` | `expr`, `value` (typed: number, boolean, null, string), `text`, `valueType`; `n` for print; `exception: true` if the expression threw |
+| `print` `eval` `call` `set var` | `expr`, `value` (typed: number, boolean, null, string; a bigint or symbol stays a string such as `10n` or `Symbol(tag)`), `text`, `valueType`; `n` for print; `exception: true` if the expression threw |
 | `backtrace` `info stack` | `stack` |
 | `frame` `up` `down` | `frame`, `source` |
 | `list` | `file`, `lines: [{ n, text }]` |
