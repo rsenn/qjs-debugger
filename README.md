@@ -219,9 +219,9 @@ so `run`, `start` and `kill` are not available; `continue` leaves the entry.
 File names are resolved by the server, relative to its working directory.
 `quit` only disconnects: the program and the breakpoints stay, and a later
 client or the browser finds them. ^C asks the running program to pause, a
-second ^C leaves the client. The engine looks for requests only while it
-executes code, so a program waiting in a blocking read pauses (and takes new
-breakpoints) after its next input. In the server's terminal ^C reaches the
+second ^C leaves the client. A pause (or a new breakpoint) sent while the
+program is blocked, in a read for example, takes effect when that call
+returns (quickjs patch 026). In the server's terminal ^C reaches the
 program while it runs or a client has it stopped, and ends the server once
 the program is gone.
 

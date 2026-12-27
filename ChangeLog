@@ -1,5 +1,9 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* BUGS: Remove pause-idle-debuggee and serve-port-busy, fixed in
+	quickjs 2fff3cb and 9e8c4b8.
+	* README.md: A blocked program pauses when the call returns.
+
 	* test/run.sh: New checks: a listen address in use and an unreachable
 	debugger address are reported and the program runs (quickjs patch 027).
 
