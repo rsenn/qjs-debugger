@@ -1,5 +1,8 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* test/run.sh: New checks attach-idle and attach-wait: attach by pid to
+	a program that only waits in its event loop (quickjs patch 029).
+
 	* debugger.js (Debugger.engineName, Debugger.resolveLocation): 'break
 	FILE:LINE' finds a source of the program by the end of its path, and
 	says so when there is none or several, instead of setting a breakpoint

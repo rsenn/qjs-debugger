@@ -133,6 +133,31 @@ if ! command -v python3 > /dev/null; then echo "skip repl-tty (python3 missing)"
 elif timeout 60 python3 "$here/repl-tty.py" "$interp" > /dev/null; then check repl-tty ok
 else check repl-tty bad "(run: python3 test/repl-tty.py)"; fi
 
+# attach by pid to a process that only waits in its event loop (quickjs patch 029)
+cd "$here" || exit 2
+printf 'setInterval(() => {}, 1000);\n' > "$here/idle.js"
+printf "import * as os from 'os';\nos.setReadHandler(0, () => {});\n" > "$here/wait.js"
+printf 'kill\n' > "$here/idle.dbg"
+for name in idle wait; do
+  if [ $name = idle ]; then
+    "$interp" idle.js > /dev/null 2>&1 &
+  else
+    mkfifo "$here/wait.fifo"
+    "$interp" wait.js < "$here/wait.fifo" > /dev/null 2>&1 &
+    exec 9> "$here/wait.fifo"
+  fi
+  target=$!
+  sleep 1
+  out=$(timeout 20 qjsm "$root/qjs-debugger.js" --plain --timeout 10 --pid "$target" -x idle.dbg 2>&1)
+  st=$?
+  kill "$target" 2>/dev/null
+  wait "$target" 2>/dev/null
+  case $st:$out in 0:*"Attached to process $target"* | 0:*"waiting on 127.0.0.1:"*) case $out in *"timed out"*) check attach-$name bad "($out)" ;; *) check attach-$name ok ;; esac ;; *) check attach-$name bad "($st $out)" ;; esac
+done
+exec 9>&-
+rm -f idle.js wait.js idle.dbg wait.fifo
+cd "$here/cases" || exit 2
+
 # DAP adapter and server mode
 if timeout 60 qjsm "$here/dap-client.js" "$interp" > /dev/null; then check dap ok; else check dap bad "(run: qjsm test/dap-client.js)"; fi
 if timeout 150 qjsm "$here/dap-features.js" "$interp" > /dev/null; then check dap-features ok; else check dap-features bad "(run: qjsm test/dap-features.js; needs an engine with patches 011 and 012)"; fi
