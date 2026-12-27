@@ -1,5 +1,11 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* test/cases/module-entry.*: New case: the entry stop of a module with an
+	import (quickjs patch 030).
+	* test/server-client.py: The entry is at the first statement: step from
+	there.
+	* BUGS: Remove attach-idle-listener and module-entry-line-1.
+
 	* test/run.sh: New checks attach-idle and attach-wait: attach by pid to
 	a program that only waits in its event loop (quickjs patch 029).
 

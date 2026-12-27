@@ -1,18 +1,3 @@
-- attach-idle-listener (../quickjs/quickjs-debugger.c:1317): attaching by pid to a mostly idle process times out
-  after 5s; the engine polls the signal from its interrupt counter, so the listener opens only after thousands of
-  calls or loop turns.
-
-    qjsm -e 'setInterval(() => {}, 1000)'   # then: qjs-debugger attach PID
-
-- module-entry-line-1 (../quickjs/quickjs.c:30828): a module with imports stops on line 1 (its link step) at
-  start, starti and a breakpoint on line 1, and next from that entry stop goes into line 1 of the import.
-
-    /* comment */
-    import { f } from './lib.js';
-    f();
-
-
-
 - eval-sibling-block-local (../quickjs/quickjs.c:62325): stopped in a block, its variables are not defined to print
   when a later block of the function declares variables of its own (2026-12-25).
 

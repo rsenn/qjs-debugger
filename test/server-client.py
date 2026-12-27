@@ -135,12 +135,12 @@ def startup():
         address = '127.0.0.2:%d' % (port - 4)
         try:
             for _ in range(100):
-                run = subprocess.run(debugger + ['connect', address, '--plain'], input='next\nbt\n',
+                run = subprocess.run(debugger + ['connect', address, '--plain'], input='step\nbt\n',
                                      capture_output=True, text=True, timeout=30)
                 if 'no debugger server' not in run.stdout:
                     break
                 time.sleep(0.1)
-            check('--host %s, next from the entry' % host, '#0 <anonymous> () at %s:5' % program in run.stdout, run.stdout)
+            check('--host %s, step from the entry' % host, '#0 f () at %s:1' % program in run.stdout, run.stdout)
         finally:
             server.kill()
             server.wait()

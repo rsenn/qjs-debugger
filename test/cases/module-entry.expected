@@ -1,0 +1,11 @@
+(qjs-dbg) starti
+Starting program: qjsm module-entry.js
+<anonymous> () at module-entry.js:3
+3	f();
+(qjs-dbg) step
+1	export function f() {
+(qjs-dbg) bt
+#0 f () at ./module-entry-lib.js:1
+#1  <anonymous> () at module-entry.js:3
+(qjs-dbg) continue
+[Inferior (process N) exited normally]
