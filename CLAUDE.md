@@ -94,6 +94,16 @@ When touching connection setup, changes usually need to work symmetrically for b
 - entries start with a TAB, `* file (function): what changed.`, continuation lines also indented by a TAB; several files or functions of one change share an entry; a new one is written `New.`
 - say what the change does and why, not how it was found; one entry per logical change, separated by a blank line; wrap at 75 columns
 
+## After every task or fix
+
+Do all of this without being asked, once per task or fix:
+
+1. write a test for it (`test/`) and run the suite, `test/run.sh`
+2. re-install: `cmake --install build/x86_64-linux-gnu`
+3. commit and push
+
+A change with nothing to test (docs, logs) skips the test. Do not commit while the suite fails, say so instead. Commit only the files of the task.
+
 ## Git commits
 
 Do not add the `Co-Authored-By:` or `Claude-Session:` trailers (or any other

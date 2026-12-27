@@ -1,5 +1,7 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* CLAUDE.md: test, re-install, commit and push after every task or fix.
+
 	* debugger.js (Debugger.truthy): a condition of 0n is false, for an
 	engine that sends bigint values as their own type.
 	* gui/vars-pane.js (valueColor): colour a bigint as a number.
