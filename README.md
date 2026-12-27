@@ -90,6 +90,7 @@ module code, inspect locals and closures, watch expressions across stops.
     qjs-debugger --args script.js a b c     # pass arguments to the program
     qjsm-debugger script.js                 # same, debuggee runs under qjsm
     qjsm-debugger -m gui script.js          # native GUI instead of the REPL
+    qjs-debugger connect [HOST:]PORT        # terminal client of a running server
 
     -m, --mode MODE       repl | server | gui | dap   (default: repl)
     -a, --address ADDR    debug address          (default: a port of our own
@@ -102,6 +103,8 @@ module code, inspect locals and closures, watch expressions across stops.
     -p, --port PORT       server mode: HTTP, WS ('debugger' subprotocol: JSON,
                           'debugger-raw': wire protocol) and the engine's TCP
                           connection all share PORT (default: 8998)
+        --host ADDR       server mode: address to listen on (default:
+                          127.0.0.1; 0.0.0.0 lets other machines in)
     -x, --batch FILE      commands from FILE ('-': stdin), no line editor
         --plain           plain text, no ANSI (commands from stdin)
         --json            one JSON record per line
@@ -200,6 +203,31 @@ Ctrl/Cmd+Shift-click prefills `trace FILE:LINE -- `.
 Both list files from `GET /tree[?path=DIR]` (JSON
 `{ root, path, entries: [{ name, dir }] }`, refused outside the working
 directory).
+
+### Debugging a terminal program from a second terminal
+
+A program that draws its own screen and reads keys needs a terminal to
+itself. Start it under the server, and type the debugger commands in another
+terminal:
+
+    qjsm-debugger -m server app.js       # terminal 1: the program's screen
+    qjsm-debugger connect 8998           # terminal 2: (qjs-dbg) prompt
+
+`connect` takes `PORT`, `HOST:PORT` or a `ws://` URL and has the commands of
+the REPL, also with `-x`/`--plain` for a batch. The server starts the program,
+so `run`, `start` and `kill` are not available; `continue` leaves the entry.
+File names are resolved by the server, relative to its working directory.
+`quit` only disconnects: the program and the breakpoints stay, and a later
+client or the browser finds them. ^C asks the running program to pause, a
+second ^C leaves the client. The engine looks for requests only while it
+executes code, so a program waiting in a blocking read pauses (and takes new
+breakpoints) after its next input. In the server's terminal ^C reaches the
+program while it runs or a client has it stopped, and ends the server once
+the program is gone.
+
+The server has no authentication: whoever reaches the port can evaluate code
+in the program. It therefore listens on 127.0.0.1 only; use `ssh -L
+8998:127.0.0.1:8998 HOST` from elsewhere, or `--host`.
 
 The debuggee writes its stdout/stderr straight to the terminal the debugger was
 started from. `--capture-output` routes them through the debugger instead (GUI
@@ -334,8 +362,9 @@ through a minimal duck-typed contract:
     debugger.js           the Debugger model + gdb command interpreter + library API (`import 'qjs-debugger'`)
     gui/                  immediate-mode MVC panes on nanovg/glfw (see gui/PLAN.md)
     server-adapter.js,    N clients <-> 1 engine fan-out and WebSocket connectors
-    connector-*.js,       for the (stub) server mode and browser clients
+    connector-*.js,       for server mode and browser clients
     client.js
+    remote-client.js      `connect`: the REPL and batch mode on a server
 
 The three load-bearing contracts: a **transport** is
 `{ [Symbol.asyncIterator](), send(data), close() }` with static

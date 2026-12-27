@@ -1,5 +1,20 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* remote-client.js: New.  The terminal commands of a running debug
+	server, so that a program using its terminal and the debugger do not
+	disturb each other.
+	* qjs-debugger.js (Connect): New, the 'connect [HOST:]PORT' command.
+	(StartServer): Listen on 127.0.0.1 unless --host says otherwise, since
+	clients can evaluate code.  ^C meant for the program no longer ends the
+	server.  Clients get the output of 'echo' and the error of a command.
+	* CMakeLists.txt: Install remote-client.js.
+	* test/server-client.py (cli): New cases.
+	* README.md, CLAUDE.md: Document it.
+
+	* debugger.js (Debugger.toProgramEntry, Debugger.#sendBreakpoints): A
+	breakpoint set while the program entry is looked for no longer makes
+	the program run past it.
+
 	* test/dap-features.js, test/cases/running.js, test/cases/timers.js:
 	New cases: pause and breakpoints reach a running program, and an
 	attached program runs at about full speed (quickjs patch 025).

@@ -6,9 +6,10 @@
 Starts the server on test/cases/f.js, connects with the 'debugger'
 subprotocol (one JSON document per frame), sets a breakpoint on line 3,
 continues to it, evaluates `a + b` and lets the program finish.
+A second server on the next port is then driven by `qjs-debugger connect`.
 Exit status 0 when every check passed.
 """
-import asyncio, json, os, subprocess, sys
+import asyncio, json, os, subprocess, sys, time
 
 import websockets
 
@@ -98,8 +99,36 @@ async def main():
         server.wait()
 
 
+def cli():
+    """`connect`: the terminal commands of the same server, from a second process"""
+    debugger = ['qjsm', os.path.join(here, '..', 'qjs-debugger.js')]
+    server = subprocess.Popen(debugger + ['-m', 'server', '-p', str(port + 1), '-i', interpreter, program],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def connect(commands):
+        for _ in range(50):
+            run = subprocess.run(debugger + ['connect', str(port + 1), '--plain'], input=commands,
+                                 capture_output=True, text=True, timeout=30)
+            if 'no debugger server' not in run.stdout:
+                break
+            time.sleep(0.2)
+        return run
+
+    try:
+        first = connect(f'break {program}:3\nquit\n')
+        check('cli sets a breakpoint', 'Breakpoint 1 at' in first.stdout and first.returncode == 0, first.stdout)
+        second = connect('continue\nprint a + b\nlist\nrun\n')
+        check('cli stops at it, later client', '$1 = 60' in second.stdout and 'f () at' in second.stdout, second.stdout)
+        check('cli refuses run', 'use "continue"' in second.stdout and second.returncode == 1, second.stdout)
+        check('cli leaves the server running', server.poll() is None)
+    finally:
+        server.kill()
+        server.wait()
+
+
 try:
     asyncio.run(main())
+    cli()
 except Exception as e:  # noqa: BLE001
     check('session', False, repr(e))
 sys.exit(1 if failures else 0)

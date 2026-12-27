@@ -153,6 +153,7 @@ export class Debugger {
   #sourceCache = new Map();
   #capturing = false; /* the running child's stdio is piped */
   #closed = null;
+  #seeking = null; /* program toProgramEntry() has a breakpoint on every line of */
   #listeners = new Map();
 
   print = (...args) => console.log(...args);
@@ -590,7 +591,9 @@ export class Debugger {
       lines.map((_, i) => ({ line: i + 1 })),
     );
     this.stack = [];
+    this.#seeking = program;
     const stop = await this.#nextStop('continue');
+    this.#seeking = null;
     if(!stop) return null;
     this.#sendBreakpoints(program);
 
@@ -992,6 +995,9 @@ export class Debugger {
 
   /* the engine scans pc2line forward and expects the list sorted by line */
   #sendBreakpoints(file) {
+    /* would replace the ones toProgramEntry() stops on, it sends them then */
+    if(this.#seeking && resolve(file) == resolve(this.#seeking)) return;
+
     this.session?.breakpoints(
       file,
       this.breakpoints

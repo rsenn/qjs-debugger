@@ -13,7 +13,7 @@
 
 - pause-idle-debuggee (../quickjs/quickjs-debugger.c:1916): the engine looks for requests only every
   10000 checks, so interrupt or a new breakpoint does not reach a program that waits for input until it has
-  run that much; seen with --serve and a key loop, 12 keys after ^C did not stop it.
+  run that much; seen with a key loop, 12 keys after ^C did not stop it.
 
     for(;;) { os.read(0, buf, 0, 1); }   // continue, then ^C in the debugger
 

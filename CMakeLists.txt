@@ -22,7 +22,7 @@ execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink qjs-debugger \$ENV{DE
 
 # support modules imported by the main script
 install(FILES attach.js debugger.js codec.js session.js engine-connection.js transport.js server-adapter.js vscode-dap.js
-              connector-lws.js connector-qjsnet.js client.js
+              connector-lws.js connector-qjsnet.js client.js remote-client.js
         DESTINATION ${QJS_DEBUGGER_LIBDIR})
 
 # library entry: `import { Debugger } from 'qjs-debugger'` resolves through the

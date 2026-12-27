@@ -16,7 +16,7 @@
  */
 import { spawn as spawnProcess } from 'child_process';
 import { readFileSync, readdirSync } from 'fs';
-import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, stat as osStat, setTimeout as osSetTimeout, signal as osSignal, SIGUSR1 } from 'os';
+import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, stat as osStat, setTimeout as osSetTimeout, signal as osSignal, SIGINT, SIGQUIT, SIGUSR1 } from 'os';
 import { basename, dirname, isDirectory, join, resolve } from 'path';
 import { REPL } from 'repl';
 import { err as std_err, exit, getenv, open as fopen, out as stdout, puts } from 'std';
@@ -24,6 +24,7 @@ import { TextDecoder, TextEncoder } from 'textcode';
 import process from 'process';
 import Console from 'console';
 import { EngineConnection, OwnAddress } from './engine-connection.js';
+import { RemoteCLI, ServerURL } from './remote-client.js';
 import { Debugger, DEFAULT_ADDRESS } from './debugger.js';
 import { SocketTransport, StreamTransport } from './transport.js';
 import { DebuggerServerAdapter } from './server-adapter.js';
@@ -248,6 +249,29 @@ function StartREPL(dbg) {
   return repl;
 }
 
+/*
+ * Connect: the terminal commands of a debugger running in -m server, interactive or from
+ * --batch / stdin (--plain). Quitting leaves the server and its program running.
+ */
+async function Connect(spec, { name, batch, plain, strict, timeout }) {
+  const url = ServerURL(spec);
+  if(!url) throw new Error(`expected [HOST:]PORT or a ws:// URL, not '${spec}'`);
+
+  const dbg = new RemoteCLI(url);
+
+  if(batch !== null || plain) {
+    dbg.print = text => puts(`${text}\n`);
+    await dbg.connect();
+    puts(`${dbg.status()}\n`);
+    await StartBatch(dbg, { source: batch ?? '-', strict, timeout });
+    return;
+  }
+
+  await dbg.connect();
+  puts(`${name} (connected to ${url}) -- type "help" for a list of commands.\n${dbg.status()}\n`);
+  StartREPL(dbg);
+}
+
 /* ------------------------------------------------------------------ *
  *  server mode — HTTP/WebSocket server (qjs-lws), N clients : 1 engine *
  * ------------------------------------------------------------------ */
@@ -290,7 +314,7 @@ const isFile = path => {
  *     it keeps using the plain EngineConnection.connect() path, dialing
  *     out to dbg.address rather than accepting on `port`.
  */
-async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
+async function StartServer(dbg, { port = 8998, host = '127.0.0.1', logFile = null } = {}) {
   if(!dbg.program && !dbg.attached) {
     puts('No executable file specified. Use --args SCRIPT.js or pass it positionally.\n');
     exit(1);
@@ -323,7 +347,8 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
      output goes to every client ('console' messages), the breakpoint table
      is published after each command so the clients' gutters follow it */
   dbg.print = (...args) => adapter.broadcast({ type: 'console', text: args.join(' ') });
-  dbg.printRaw = () => {};
+  /* captured output goes to the clients by pumpOutput(), only 'echo' is ours */
+  dbg.printRaw = (s, stream) => stream == 'echo' && adapter.broadcast({ type: 'console', text: s.replace(/\n$/, '') });
   dbg.echoDisplays = true;
 
   /* the whole model state, for clients that mirror it: after each command, on
@@ -368,15 +393,19 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
   };
 
   adapter.oncommand = async (port, line, seq) => {
+    let error = null;
+
     if(line.trim()) {
       try {
         await dbg.execute(line.trim());
+        error = dbg.lastError;
       } catch(err) {
-        dbg.print(`${err?.message ?? err}`);
+        error = `${err?.message ?? err}`;
+        dbg.print(error);
       }
     }
     publishBreakpoints();
-    if(seq) port.sendMessage({ type: 'done', seq });
+    if(seq) port.sendMessage({ type: 'done', seq, ...(error ? { error } : {}) });
   };
 
   adapter.oncomplete = (port, { line, cursor, seq }) => port.sendMessage({ type: 'done', seq, body: dbg.getCompletions(String(line), cursor | 0) });
@@ -513,6 +542,7 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
     dbg.listen
       ? {
           port,
+          iface: host,
           vhostName: 'localhost',
           options: LWS_SERVER_OPTION_FALLBACK_TO_APPLY_LISTEN_ACCEPT_CONFIG,
           listenAcceptRole: 'raw-skt',
@@ -520,17 +550,21 @@ async function StartServer(dbg, { port = 8998, logFile = null } = {}) {
           mounts: browserMounts,
           protocols: [...protocols, { name: 'engine', ...LWSEngineConnector({ onConnect: attach }) }],
         }
-      : { port, vhostName: 'localhost', mounts: browserMounts, protocols },
+      : { port, iface: host, vhostName: 'localhost', mounts: browserMounts, protocols },
   );
 
   /* before the debuggee is spawned, so that it cannot draw over the line */
-  stdout.puts(`Debugger server: http://0.0.0.0:${port}/ (browser demo), ws://0.0.0.0:${port}/ ('debugger' subprotocol: JSON, 'debugger-raw': wire protocol)\n`);
+  stdout.puts(`Debugger server: http://${host}:${port}/ (browser demo), ws://${host}:${port}/ ('debugger' subprotocol: JSON, 'debugger-raw': wire protocol)\n`);
   stdout.flush();
   started = true;
   for(const name of ['log', 'info', 'warn', 'error', 'debug']) console[name] = (...args) => log(args.join(' '));
 
   /* the engine connects to our own port when we listen, so only the other direction needs an address */
   dbg.address ??= dbg.attached || dbg.external ? DEFAULT_ADDRESS : OwnAddress();
+
+  /* ^C in this terminal is the program's; once that is gone it ends the server. A handler,
+     unlike SIG_IGN, is not inherited by the program */
+  for(const sig of [SIGINT, SIGQUIT]) osSignal(sig, () => adapter.connected || exit(128 + sig));
 
   if(dbg.attached) attach(await EngineConnection.connect(dbg.address, { transport: dbg.transport }));
   else if(dbg.listen) {
@@ -819,6 +853,7 @@ function Usage(name) {
   puts(`Usage: ${name} [OPTIONS] [SCRIPT.js]
        ${name} [OPTIONS] --args SCRIPT.js [ARGS...]
        ${name} [OPTIONS] attach PID        (also: --pid PID, --pid=PID)
+       ${name} [OPTIONS] connect [HOST:]PORT   (commands for a running -m server)
 
   -m, --mode MODE       repl | server | gui | dap  (default: repl)
   -a, --address ADDR    engine debug address (default: a port of our own for
@@ -833,6 +868,9 @@ function Usage(name) {
   -p, --port PORT       server mode: HTTP, WS ('debugger' subprotocol: JSON,
                         'debugger-raw': wire protocol) and the engine's TCP
                         connection all share PORT (default: 8998)
+      --host ADDR       server mode: listen on the interface of ADDR (default:
+                        127.0.0.1; whoever reaches PORT can run code in the
+                        program)
       --log FILE        server mode: append the server's and libwebsockets'
                         messages to FILE. Without it only the line with the
                         URL is printed; the terminal is the debuggee's
@@ -885,7 +923,10 @@ function main(...args) {
     capture = false,
     logFile = null,
     program = null,
-    programArgs = [];
+    programArgs = [],
+    host = '127.0.0.1';
+
+  const connect = args[0] == 'connect';
 
   for(let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -895,7 +936,9 @@ function main(...args) {
       program = args[++i] ?? null;
       programArgs = args.slice(i + 1);
       break;
-    } else if(i == 0 && arg == 'attach') pid = args[++i] ?? '';
+    } else if((m = arg.match(/^--host(?:=(.*))?$/))) host = m[1] ?? args[++i];
+    else if(i == 0 && connect) continue;
+    else if(i == 0 && arg == 'attach') pid = args[++i] ?? '';
     else if((m = arg.match(/^--pid(?:=(.*))?$/))) pid = m[1] ?? args[++i] ?? '';
     else if((m = arg.match(/^--signal(?:=(.*))?$/))) signal = m[1] ?? args[++i];
     else if(arg == '--force') force = true;
@@ -936,6 +979,13 @@ function main(...args) {
     puts(`${name}: ${text}\n`);
     exit(1);
   };
+
+  if(connect) {
+    if(json || mode != 'repl') fail('connect: only the terminal commands, plain or interactive');
+    if(programArgs.length) fail('connect: expected one [HOST:]PORT or ws:// URL');
+    Connect(program ?? undefined, { name, batch, plain, strict, timeout }).catch(err => fail(`connect: ${err?.message ?? err}`));
+    return;
+  }
 
   let targetCwd = null; /* of the process attached by pid */
 
@@ -1004,7 +1054,7 @@ function main(...args) {
       break;
 
     case 'server':
-      StartServer(dbg, { port, logFile }).catch(err => {
+      StartServer(dbg, { port, host, logFile }).catch(err => {
         puts(`${name}: cannot start server: ${err.message}\n`);
         exit(1);
       });
