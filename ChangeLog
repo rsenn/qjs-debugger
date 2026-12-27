@@ -15,6 +15,14 @@
 	breakpoint set while the program entry is looked for no longer makes
 	the program run past it.
 
+	* qjs-debugger.js (StartServer): Commands of a client wait until the
+	program is at its entry, so that an early 'next' does not leave it in a
+	module loader.  Give the debuggee the --host address, it could not
+	connect to a specific one.
+	* debugger.js (Debugger.adopt): New onEntry option.
+	* test/server-client.py (startup): New cases.
+	* BUGS: Add break-unmatched-file and repl-tab-prints-function.
+
 	* test/dap-features.js, test/cases/running.js, test/cases/timers.js:
 	New cases: pause and breakpoints reach a running program, and an
 	attached program runs at about full speed (quickjs patch 025).

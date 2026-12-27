@@ -386,6 +386,10 @@ async function StartServer(dbg, { port = 8998, host = '127.0.0.1', logFile = nul
       },
     });
 
+  /* a command run while adopt() looks for the program entry would move the
+     program or stop it elsewhere: they wait until it is done */
+  let entry = null;
+
   dbg.onEvent = kind => {
     running = kind == 'running';
     if(kind == 'stopped') stopSeq++;
@@ -395,6 +399,7 @@ async function StartServer(dbg, { port = 8998, host = '127.0.0.1', logFile = nul
   adapter.oncommand = async (port, line, seq) => {
     let error = null;
 
+    await entry;
     if(line.trim()) {
       try {
         await dbg.execute(line.trim());
@@ -412,7 +417,12 @@ async function StartServer(dbg, { port = 8998, host = '127.0.0.1', logFile = nul
 
   const attach = connection => {
     const session = adapter.attachEngine(connection);
-    dbg.adopt(session, { runToMain: !dbg.attached }).then(publishBreakpoints, err => dbg.print(`adopt: ${err?.message ?? err}`));
+    entry = new Promise(enter => {
+      dbg.adopt(session, { runToMain: !dbg.attached, onEntry: enter }).then(
+        () => (enter(), publishBreakpoints()),
+        err => (enter(), dbg.print(`adopt: ${err?.message ?? err}`)),
+      );
+    });
   };
 
   const browserConnector = LWSConnector(adapter, { mode: 'browser', name: 'browser' });
@@ -568,7 +578,7 @@ async function StartServer(dbg, { port = 8998, host = '127.0.0.1', logFile = nul
 
   if(dbg.attached) attach(await EngineConnection.connect(dbg.address, { transport: dbg.transport }));
   else if(dbg.listen) {
-    const argv = ['/usr/bin/env', `QUICKJS_DEBUG_ADDRESS=127.0.0.1:${port}`, dbg.interpreter, dbg.program, ...dbg.programArgs];
+    const argv = ['/usr/bin/env', `QUICKJS_DEBUG_ADDRESS=${host == '0.0.0.0' || host == '::' ? '127.0.0.1' : host}:${port}`, dbg.interpreter, dbg.program, ...dbg.programArgs];
 
     if(dbg.captureOutput) {
       const child = SubprocessStream(argv);

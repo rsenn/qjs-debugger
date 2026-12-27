@@ -102,12 +102,12 @@ async def main():
 def cli():
     """`connect`: the terminal commands of the same server, from a second process"""
     debugger = ['qjsm', os.path.join(here, '..', 'qjs-debugger.js')]
-    server = subprocess.Popen(debugger + ['-m', 'server', '-p', str(port + 1), '-i', interpreter, program],
+    server = subprocess.Popen(debugger + ['-m', 'server', '-p', str(port - 3), '-i', interpreter, program],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def connect(commands):
         for _ in range(50):
-            run = subprocess.run(debugger + ['connect', str(port + 1), '--plain'], input=commands,
+            run = subprocess.run(debugger + ['connect', str(port - 3), '--plain'], input=commands,
                                  capture_output=True, text=True, timeout=30)
             if 'no debugger server' not in run.stdout:
                 break
@@ -126,9 +126,30 @@ def cli():
         server.wait()
 
 
+def startup():
+    """--host, and a command that arrives before the program entry is reached"""
+    debugger = ['qjsm', os.path.join(here, '..', 'qjs-debugger.js')]
+    for host in ['0.0.0.0', '127.0.0.2']:
+        server = subprocess.Popen(debugger + ['-m', 'server', '-p', str(port - 4), '--host', host, '-i', interpreter, program],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        address = '127.0.0.2:%d' % (port - 4)
+        try:
+            for _ in range(100):
+                run = subprocess.run(debugger + ['connect', address, '--plain'], input='next\nbt\n',
+                                     capture_output=True, text=True, timeout=30)
+                if 'no debugger server' not in run.stdout:
+                    break
+                time.sleep(0.1)
+            check('--host %s, next from the entry' % host, '#0 <anonymous> () at %s:5' % program in run.stdout, run.stdout)
+        finally:
+            server.kill()
+            server.wait()
+
+
 try:
     asyncio.run(main())
     cli()
+    startup()
 except Exception as e:  # noqa: BLE001
     check('session', False, repr(e))
 sys.exit(1 if failures else 0)

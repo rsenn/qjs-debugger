@@ -608,7 +608,7 @@ export class Debugger {
    * shared engine while the owner keeps routing requests and events.
    * Waits for the entry stop; with runToMain, runs on to main() like `start`.
    */
-  async adopt(session, { runToMain = false } = {}) {
+  async adopt(session, { runToMain = false, onEntry } = {}) {
     this.#sourceCache.clear();
     this.exitCode = null;
     this.child = { external: true };
@@ -632,6 +632,8 @@ export class Debugger {
     this.breakpoints.push(bp);
     this.print(`Temporary breakpoint ${bp.num} at ${bp.file}:${bp.line}`);
     this.#sendBreakpoints(bp.file);
+    /* the run to main() may take long, commands need not wait for it */
+    onEntry?.();
     return this.#resume('continue');
   }
 
