@@ -98,7 +98,7 @@ When touching connection setup, changes usually need to work symmetrically for b
 
 Do all of this without being asked, once per task or fix:
 
-1. write a test for it (`test/`) and run the suite, `test/run.sh`
+1. write a test for it and run the suite, `test/run.sh`; add the test to the test file that already covers the same facility (`test/cases/`, `test/*.test.js`, ...), create a new one only if there is none
 2. re-install: `cmake --install build/x86_64-linux-gnu`
 3. commit and push
 
