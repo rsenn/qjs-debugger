@@ -1,0 +1,8 @@
+break 7
+run
+print count
+print a
+print inner
+set var count = 3
+print count
+continue

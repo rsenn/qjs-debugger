@@ -28,7 +28,7 @@ Breakpoint 2, inner () at module-scope.js:12
 (qjs-dbg) print g()
 $6 = 7
 (qjs-dbg) print count
-$7 = ReferenceError: 'count' is not defined
+$7 = 100
 (qjs-dbg) continue
 97
 [Inferior (process N) exited normally]

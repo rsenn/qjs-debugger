@@ -6,6 +6,8 @@ Breakpoint 1, outer () at scopes.js:4
 4	function outer() { let count = 100, unused = 2, o = { k: 1 }; return function inner(p) { return count + o.k + top + p; }; }
 (qjs-dbg) info closure
 top = 1
+v = { a: 1 }
+outer = [Function: outer]
 (qjs-dbg) info globals
 mine = [ 1, 2 ]
 (qjs-dbg) continue
@@ -14,9 +16,12 @@ Breakpoint 1, inner () at scopes.js:4
 (qjs-dbg) info locals
 p = 1
 (qjs-dbg) info closure
-count = 100
 o = { k: 1 }
+unused = 2
+count = 100
 top = 1
+v = { a: 1 }
+outer = [Function: outer]
 (qjs-dbg) up
 #1 <anonymous> () at scopes.js:5
 5	outer()(1);

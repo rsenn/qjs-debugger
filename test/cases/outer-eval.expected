@@ -1,0 +1,17 @@
+(qjs-dbg) break 7
+Breakpoint 1 at outer-eval.js:7
+(qjs-dbg) run
+Starting program: qjsm outer-eval.js
+Breakpoint 1, <anonymous> () at outer-eval.js:7
+7	      return 2;
+(qjs-dbg) print count
+$1 = 100
+(qjs-dbg) print a
+$2 = 7
+(qjs-dbg) print inner
+$3 = 5
+(qjs-dbg) set var count = 3
+(qjs-dbg) print count
+$4 = 3
+(qjs-dbg) continue
+[Inferior (process N) exited normally]
