@@ -1,3 +1,14 @@
+2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
+
+	* debugger.js (Debugger#cmdInfo): New info closure and info globals
+	[all] (also info variables).  globals leaves out the built-ins of qjs
+	and qjsm unless all is given.
+	(Debugger#printVariables, Debugger.inspectCopy,
+	Debugger.builtinGlobals): New; info locals shows the members of objects.
+	* doc/json-protocol.md, README.md: document the new listings.
+
+	* test/cases/scopes.*: New test.
+
 2026-12-26  Roman Senn  <roman.l.senn@gmail.com>
 
 	* debugger.js (Debugger#objectText, Debugger#mirror,

@@ -274,7 +274,7 @@ export class Debugger {
     display: ['cmdDisplay', 'display [EXPR] -- print EXPR at every stop; alone: print all displays', false],
     undisplay: ['cmdUndisplay', 'undisplay [NUM...] -- remove auto-display expressions', false],
     list: ['cmdList', 'list [LOCATION] -- show source (l)', true],
-    info: ['cmdInfo', 'info breakpoints|locals|frame|stack|display|source|program', false],
+    info: ['cmdInfo', 'info breakpoints|locals|closure|globals [all]|frame|stack|display|source|program -- closure: variables the function captures; globals: those the program defined (all: built-ins too)', false],
     set: ['cmdSet', 'set args ARG... | set var NAME=EXPR -- set program arguments or a variable', false],
     interrupt: ['cmdInterrupt', 'interrupt -- pause the running program', false],
     kill: ['cmdKill', 'kill -- kill the debugged program', false],
@@ -335,10 +335,14 @@ export class Debugger {
 
   /* what Tab offers after a command */
   static subcommands = {
-    info: ['breakpoints', 'locals', 'frame', 'stack', 'display', 'source', 'program', 'args', 'watchpoints'],
+    info: ['breakpoints', 'locals', 'closure', 'globals', 'variables', 'frame', 'stack', 'display', 'source', 'program', 'args', 'watchpoints'],
     set: ['args', 'var'],
     catch: ['throw', 'off'],
   };
+  /* globals of qjs and qjsm that are not native functions, left out of info globals */
+  static builtinGlobals = new Set(
+    'Infinity NaN undefined Math Reflect JSON Atomics globalThis global console performance scriptArgs builtins moduleList buildInfo scriptList scriptFile scriptDir __filename __dirname module os process Bun crypto Intl fetch Request Response Headers FormData WebSocket WebAssembly File Event CustomEvent DOMException'.split(' '),
+  );
   static expressionCommands = new Set(['print', 'eval', 'call', 'display', 'watch', 'return']);
   static locationCommands = new Set(['break', 'tbreak', 'trace', 'advance', 'until', 'list']);
 
@@ -1674,6 +1678,27 @@ export class Debugger {
     return /^(async\b|function\b|class\b)|^[^\n[{]*\([^)]*\)\s*(\{|=>)/.test(text);
   }
 
+  static inspectCopy(copy) {
+    const out = inspect(copy, { colors: false, depth: 10, compact: -3, breakLength: 80 });
+
+    /* inspect puts each item of a long array on its own line: fill up lines of numbers */
+    return out.replace(/^( +)-?[\d.]+,(\n\1-?[\d.]+,?)+$/gm, (run, indent) => indent + run.trim().split(/\s+/).join(' ').replace(/(.{1,72})(?: |$)/g, `$1\n${indent}`).trimEnd());
+  }
+
+  /** `name = value` lines of a scope, objects with their members */
+  async #printVariables(vars) {
+    for(const v of vars) {
+      let text = v.value;
+
+      if(v.type == 'object')
+        try {
+          text = Debugger.inspectCopy(await this.#mirror(v, 0, new Map()));
+        } catch(e) {}
+
+      this.print(`${v.name} = ${text}`);
+    }
+  }
+
   /** an object's text as print shows it: a copy of its members, through inspect() */
   async #objectText({ text, type, ref, exception }) {
     /* a function on its own is best shown as its source */
@@ -1682,10 +1707,7 @@ export class Debugger {
     try {
       const copy = await this.#mirror({ value: text, type, variablesReference: ref }, 0, new Map());
 
-      const out = inspect(copy, { colors: false, depth: 10, compact: -3, breakLength: 80 });
-
-      /* inspect puts each item of a long array on its own line: fill up lines of numbers */
-      return out.replace(/^( +)-?[\d.]+,(\n\1-?[\d.]+,?)+$/gm, (run, indent) => indent + run.trim().split(/\s+/).join(' ').replace(/(.{1,72})(?: |$)/g, `$1\n${indent}`).trimEnd());
+      return Debugger.inspectCopy(copy);
     } catch(e) {
       return text;
     }
@@ -1912,8 +1934,21 @@ export class Debugger {
       const frame = this.stack[this.currentFrame]?.id ?? 0;
       const vars = await this.session.variables([frame, 1]);
       if(!vars?.length) this.print('No locals.');
-      else for(const v of vars) this.print(`${v.name} = ${v.value}`);
+      else await this.#printVariables(vars);
       return { locals: await this.#locals(frame) };
+    } else if(is('closure') || is('globals') || is('variables')) {
+      if(!this.#requireStopped()) return;
+      const closure = is('closure');
+      const frame = this.stack[this.currentFrame]?.id ?? 0;
+      let vars = (await this.session.variables([frame, closure ? 2 : 0])) ?? [];
+
+      if(!closure && arg.split(/\s+/)[1] != 'all')
+        vars = vars.filter(v => !v.name.includes('.') && !Debugger.builtinGlobals.has(v.name) && !v.value?.includes('[native code]'));
+
+      if(!vars.length) this.print(closure ? 'No closure variables.' : 'No globals.');
+      else await this.#printVariables(vars);
+
+      return { [closure ? 'closure' : 'globals']: vars.map(({ name, value, type }) => ({ name, value, type })) };
     } else if(is('stack')) {
       return this.cmdBacktrace();
     } else if(is('frame')) {
@@ -1948,7 +1983,7 @@ export class Debugger {
       return { program: this.program, state: this.session ? (this.stack.length ? 'stopped' : 'running') : 'exited', pid: this.child?.pid ?? null, exitCode: this.exitCode };
     }
 
-    this.#fail('Usage: info breakpoints|locals|stack|frame|args|display|source|program');
+    this.#fail('Usage: info breakpoints|locals|closure|globals [all]|stack|frame|args|display|source|program');
   }
 
   async cmdSet(arg) {

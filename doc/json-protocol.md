@@ -81,6 +81,8 @@ Result payloads by command:
 | `list` | `file`, `lines: [{ n, text }]` |
 | `info breakpoints` | `breakpoints`, `watchpoints` |
 | `info locals` | `locals` |
+| `info closure` | `closure` |
+| `info globals [all]` | `globals` |
 | `info source` | `file`, `line`, `lines`, `program`, `sources` |
 | `info program` | `program`, `state`, `pid`, `exitCode` |
 | `echo` | `text` |

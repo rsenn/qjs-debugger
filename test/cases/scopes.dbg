@@ -1,0 +1,10 @@
+break scopes.js:4
+run
+info closure
+info globals
+continue
+info locals
+info closure
+up
+info locals
+continue
