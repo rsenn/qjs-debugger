@@ -16,14 +16,14 @@
  */
 import { spawn as spawnProcess } from 'child_process';
 import { readFileSync, readdirSync } from 'fs';
-import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, stat as osStat, setTimeout as osSetTimeout, signal as osSignal, SIGINT, SIGQUIT, SIGUSR1 } from 'os';
+import { getcwd, getpid, open as osOpen, O_RDONLY, read as osRead, setReadHandler, stat as osStat, setTimeout as osSetTimeout, signal as osSignal, SIGUSR1 } from 'os';
 import { basename, dirname, isDirectory, join, resolve } from 'path';
 import { REPL } from 'repl';
 import { err as std_err, exit, getenv, open as fopen, out as stdout, puts } from 'std';
 import { TextDecoder, TextEncoder } from 'textcode';
 import process from 'process';
 import Console from 'console';
-import { EngineConnection, OwnAddress, RemoteAddress, StartEngine } from './engine-connection.js';
+import { EngineConnection, OwnAddress } from './engine-connection.js';
 import { Debugger, DEFAULT_ADDRESS } from './debugger.js';
 import { SocketTransport, StreamTransport } from './transport.js';
 import { DebuggerServerAdapter } from './server-adapter.js';
@@ -811,28 +811,6 @@ function StartDAP(dbg) {
   });
 }
 
-/*
- * Serve: run the program in this terminal, untouched, with the engine waiting on `address`
- * for a debugger (--serve). Returns the exit status of the program, 128+N after signal N.
- */
-function Serve(address, { name, interpreter, program, programArgs }) {
-  /* ^C and ^\ reach the program too, which decides; a handler, unlike SIG_IGN, is not inherited */
-  for(const sig of [SIGINT, SIGQUIT]) osSignal(sig, () => {});
-
-  process.stderr.write(`${name}: debug from another terminal with: ${name} -r ${address.replace(/^127\.0\.0\.1:/, '')}\n`);
-
-  const { child } = StartEngine([program, ...programArgs], address, {
-    listen: true,
-    interpreter,
-    env: { ...process.env, QUICKJS_DEBUG_KEEP_SOURCE: '1' },
-  });
-  const status = child.wait();
-  const signal = status?.signalCode ?? null;
-
-  if(signal == null) return status?.exitCode ?? 0;
-  return 128 + (typeof signal == 'number' ? signal : (Debugger.signals[signal] ?? 127));
-}
-
 /* ------------------------------------------------------------------ *
  *  main                                                               *
  * ------------------------------------------------------------------ */
@@ -851,12 +829,6 @@ function Usage(name) {
                         connects to (-c) a process started elsewhere, e.g.
                         QUICKJS_DEBUG_ADDRESS=ADDR qjs script.js
                         (implied when no SCRIPT is given)
-      --serve [HOST:]PORT SCRIPT [ARGS...]
-                        run SCRIPT in this terminal and wait for a debugger
-                        in another one (like gdbserver); no commands here
-  -r, --remote [HOST:]PORT [SCRIPT]
-                        debug the program waiting there (also the command
-                        'target remote [HOST:]PORT')
   -t, --transport NAME  socket (AsyncSocket) | lws (TCPSocketStream)
   -p, --port PORT       server mode: HTTP, WS ('debugger' subprotocol: JSON,
                         'debugger-raw': wire protocol) and the engine's TCP
@@ -913,9 +885,7 @@ function main(...args) {
     capture = false,
     logFile = null,
     program = null,
-    programArgs = [],
-    serve = null,
-    remote = null;
+    programArgs = [];
 
   for(let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -925,15 +895,6 @@ function main(...args) {
       program = args[++i] ?? null;
       programArgs = args.slice(i + 1);
       break;
-    } else if((m = arg.match(/^(--serve|-r|--remote)(?:=(.*))?$/))) {
-      const spec = m[2] ?? args[++i];
-      const addr = RemoteAddress(spec);
-      if(!addr) {
-        puts(`${name}: ${m[1]}: expected [HOST:]PORT, not '${spec ?? ''}'\n`);
-        exit(1);
-      }
-      if(m[1] == '--serve') serve = addr;
-      else remote = addr;
     } else if(i == 0 && arg == 'attach') pid = args[++i] ?? '';
     else if((m = arg.match(/^--pid(?:=(.*))?$/))) pid = m[1] ?? args[++i] ?? '';
     else if((m = arg.match(/^--signal(?:=(.*))?$/))) signal = m[1] ?? args[++i];
@@ -967,11 +928,6 @@ function main(...args) {
       puts(`${name}: unrecognized option '${arg}'\n`);
       Usage(name);
       exit(1);
-    } else if(serve !== null) {
-      /* as with gdbserver, the rest of the line is the program's */
-      program = arg;
-      programArgs = args.slice(i + 1);
-      break;
     } else if(program === null) program = arg;
     else programArgs.push(arg);
   }
@@ -980,17 +936,6 @@ function main(...args) {
     puts(`${name}: ${text}\n`);
     exit(1);
   };
-
-  if(serve !== null) {
-    if(program === null) fail('--serve: no SCRIPT given');
-    if(remote !== null || pid !== null) fail('--serve cannot be combined with --remote or attach');
-    exit(Serve(serve, { name, interpreter, program, programArgs }));
-  }
-
-  if(remote !== null) {
-    if(pid !== null) fail('--remote cannot be combined with attach');
-    if(mode != 'repl' && mode != 'gui') fail(`--remote works in repl and gui mode, not ${mode}`);
-  }
 
   let targetCwd = null; /* of the process attached by pid */
 
@@ -1013,7 +958,7 @@ function main(...args) {
         },
         err => fail(`attach: ${err?.message ?? err}`),
       );
-  } else start(remote !== null);
+  } else start(false);
 
   function start(attaching) {
   /* dap mode reserves stdout for the DAP stream; everything console-ish goes to stderr */
@@ -1026,7 +971,6 @@ function main(...args) {
   if(program !== null) dbg.setProgram(program, programArgs);
   dbg.external = external || (program === null && (mode == 'repl' || mode == 'gui'));
   dbg.attached = !!attaching;
-  if(remote !== null) dbg.setRemote(remote);
   if(targetCwd) dbg.cwd = targetCwd; /* its file names are relative to that */
 
   switch (mode) {
@@ -1038,7 +982,7 @@ function main(...args) {
         });
         break;
       }
-      puts(`${name} (debugging ${remote ?? interpreter}) -- type "help" for a list of commands.\n`);
+      puts(`${name} (debugging ${interpreter}) -- type "help" for a list of commands.\n`);
       StartREPL(dbg);
       if(attaching) dbg.execute('starti').catch(err => dbg.print(`${err?.message ?? err}`));
       break;

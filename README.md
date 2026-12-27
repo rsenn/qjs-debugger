@@ -142,30 +142,6 @@ console's `(qjs-dbg)` prompt accepts every REPL command with completion (Tab),
 the terminal REPL's history file and its editing keys (Ctrl-A/E/K/U/W/Y/P/N,
 Ctrl-Left/Right; PageUp/Down search for lines beginning like the typed one).
 
-### Remote debugging (like gdbserver)
-
-A terminal program and the debugger would disturb each other in one terminal.
-Start the program in its own with `--serve`, and debug it from a second one:
-
-    qjsm-debugger --serve 1234 app.js ARGS...     # terminal 1: only the program
-    qjsm-debugger -r 1234                         # terminal 2: the debugger
-
-`--serve` leaves the terminal to the program (raw mode, ^C and the exit status
-are the program's) and waits for a debugger before running it. Options after
-`app.js` go to the program. `-r [HOST:]PORT` (`--remote`, repl and gui mode),
-or the command `target remote [HOST:]PORT`, stops at the first statement;
-`continue` (or `run`) runs it. `quit` and `kill` detach and the program runs
-on; the engine accepts one debugger per process. Sources are read by the
-debugger, so run it in the same directory as the program. The engine only
-looks for requests while it executes code, about every 10000 steps: `interrupt`
-and new breakpoints wait while the program sits idle in a read.
-
-Without a host, `--serve` and `-r` use 127.0.0.1. Whoever reaches the port can
-run any code in the process, so give another interface (`0.0.0.0:1234`) only on
-a network you trust.
-
-### Attaching
-
 To attach to an engine you started yourself, arm it with the
 environment variable and let the debugger connect:
 
