@@ -1,5 +1,9 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* test/dap-features.js, test/cases/waiting.js: New cases: pause and a
+	breakpoint reach a program that waits in native calls (quickjs patch
+	026).
+
 	* remote-client.js: New.  The terminal commands of a running debug
 	server, so that a program using its terminal and the debugger do not
 	disturb each other.

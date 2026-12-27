@@ -437,6 +437,18 @@ check('stepIn with targetId enters the second callee', tg?.stepReason == 'stepIn
   await request('disconnect');
   child.kill();
 
+  await launch(join(here, 'cases', 'waiting.js'));
+  await sleep(500);
+  p = await pause();
+  check('pause in a loop of blocking native calls', p.reason == 'pause' && p.ms < 1000, JSON.stringify(p));
+  await request('continue', { threadId: p.threadId });
+  await sleep(300);
+  await request('setBreakpoints', { source: { path: join(here, 'cases', 'waiting.js') }, breakpoints: [{ line: 3 }] });
+  const woke = await waitEvent('stopped');
+  check('breakpoint added while the program waits', woke.body.reason == 'breakpoint', JSON.stringify(woke.body));
+  await request('disconnect');
+  child.kill();
+
   /* the same loop without a debugger: checking every opcode is more than 10 times slower */
   const std = await import('std');
   const f = std.popen(`${interpreter} '${running}' & sleep 10; kill $!`, 'r');
