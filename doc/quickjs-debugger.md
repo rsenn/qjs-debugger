@@ -33,7 +33,8 @@ quickjs debugger waiting for connection on 127.0.0.1:41231 (pid 4711)
 
 A process started **without** the address variables installs a handler for the signal
 (`QUICKJS_DEBUG_SIGNAL`, default SIGUSR1; `none` installs none). The handler only sets a flag.
-At the next interrupt poll the engine opens a listener, prints the line above and blocks until
+At the next interrupt poll, or at once when the program is idle in its event loop, the engine
+opens a listener, prints the line above and blocks until
 one client has connected. `qjs-debugger attach <pid>` / `--pid PID` does exactly this: send
 the signal, read the port from the process, connect.
 
@@ -42,6 +43,12 @@ non-debug opcode dispatch, so breakpoints and steps in those frames do not work.
 in the top level code of a script that is already running never fires. Functions entered after
 the attach are fully debuggable. A late-attached process serves `source` only when
 `QUICKJS_DEBUG_KEEP_SOURCE` was set at startup.
+
+### An address that cannot be used
+
+When the engine cannot listen on or connect to its address it prints
+`quickjs debugger: cannot listen on|connect to ADDR: reason` and the program runs without a
+debugger (the Windows transport still aborts).
 
 ## 2. Transport and framing
 
@@ -60,7 +67,10 @@ followed by a newline. The prefix is always 9 bytes. Example:
 ```
 
 The engine sends nothing unsolicited except events. While the program runs it does not read
-the socket except at check points between opcodes (that is how `pause` gets through). Messages
+the socket except at check points between opcodes, at each call from outside of any script (a
+timer or other event loop callback) and when a native function returns, at most every 10 ms
+(that is how `pause` gets through). So a program that waits for input or sleeps in a loop sees
+a request as soon as that call returns. Messages
 are processed while the engine is stopped, which includes the initial stop right after connect.
 
 ## 3. Message types
@@ -95,7 +105,7 @@ the numeric identity of the stopped context (as in `threads`). Reasons:
 
 | reason | when |
 | --- | --- |
-| `entry` | once, on connect, before the program runs |
+| `entry` | once, on connect, before the program runs; a module with imports starts at its first statement, not at its import line |
 | `breakpoint` | a line breakpoint (condition and hit count passed) |
 | `function breakpoint` | entry of a function with a function breakpoint |
 | `exception` | a throw, depending on `stopOnException` |
@@ -226,6 +236,12 @@ All answer with an empty response and resume the program.
 | `setVariable` | `{variablesReference,name,value,frameId?}` | `{value,type,variablesReference}` or `{error}` |
 | `setExpression` | `{frameId,expression,value}` | like `setVariable` |
 | `exceptionInfo` | none | description of the last exception stop (below) |
+
+`evaluate` sees all names in scope at the stop: the locals of the block the frame is stopped
+in and the variables of the enclosing functions, used by the function or not. The latter needs
+a debugger at compile time: attached, or asked for by one of the two address variables. Code
+compiled before a late attach by signal, and code loaded as bytecode, has only the variables it
+uses. The `Closure` scope lists the captured ones too.
 
 `setVariable`: `value` is an expression string. In a scope reference the engine evaluates
 `name = (value)` in that frame, which writes back to locals and closure variables; Global and

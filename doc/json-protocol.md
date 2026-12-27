@@ -157,6 +157,28 @@ const end = await dbg.continue();            // { type: 'exited', code, signal }
 `dbg.stack` stays the cached array of frames of the last stop (the GUI reads it), so the
 refreshed list is `backtrace()`.
 
+`FILE` of `break FILE:LINE` is a file relative to the working directory, or the end of the path
+of one source of the program (`helper.js:3` for `sub/helper.js`). A name that matches no source,
+or several, fails with `No source file named NAME.` or `"NAME" is ambiguous: ...`.
+
+## The server's WebSocket protocol
+
+`-m server` runs the command interpreter itself; `connect` and the web UI send it command lines.
+With the subprotocol `browser` a client sends one JSON object per message and gets
+length-framed JSON back (`%08x\n` + JSON + `\n`); `debugger` is bare JSON both ways. Binary
+messages are the program's captured output, the first byte is the channel.
+
+| client sends | server answers |
+|---|---|
+| `{ type: 'command', line, seq }` | `{ type: 'done', seq, error? }` to the sender when the command is done; an empty `line` only asks for the state |
+| `{ type: 'complete', line, cursor, seq }` | `{ type: 'done', seq, body: { tab, pos, ctx } }` |
+
+To all clients go `{ type: 'console', text }` (what a command prints) and
+`{ type: 'event', event: { type: 'breakpoints', state, stack, currentFrame, breakpoints, ... } }`,
+the model, after each command and change; `state` is `running`, `stopped` or `exited`. Commands
+wait until the program has reached its entry. The server listens on `127.0.0.1` unless `--host`
+says otherwise: a client can evaluate code.
+
 ## Attaching to a program started elsewhere
 
 ```sh
@@ -180,6 +202,6 @@ so does the library with `quiet: true` (`captureOutput` overrides).
 ## Tests
 
 `test/run.sh [interpreter]` runs the batch cases in `test/cases`, the library test,
-both attach directions, a DAP client (`test/dap-client.js`) and the server's JSON
+the REPL on a terminal (`test/repl-tty.py`), both attach directions and attach by pid, a DAP client (`test/dap-client.js`) and the server's JSON
 WebSocket protocol (`test/server-client.py`, needs python3 `websockets`).
 `UPDATE=1 test/run.sh` rewrites the expected outputs.

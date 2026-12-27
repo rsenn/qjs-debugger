@@ -6,6 +6,8 @@
   the same gap.
 - break does not take the scope:name form that info functions and the outline print; only file:line, a function
   name or Class.prototype.method.
+- connect: tab completion only knows command names, the program's identifiers and files are missing; the
+  server answers 'complete' messages, the REPL's getCompletions is synchronous and cannot wait for them.
 
 ## Postponed
 

@@ -1,5 +1,11 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* doc/quickjs-debugger.md: Idle attach, unusable addresses, when the
+	engine reads requests, what evaluate sees and the module entry.
+	* doc/json-protocol.md: break by the end of a source path and the
+	server's WebSocket protocol.
+	* TODO.md: Add tab completion in connect.
+
 	* qjs-debugger.js (StartServer): Commands of a client also wait when
 	they come before the engine has connected.
 	* test/server-client.py (startup): Delay the interpreter in one case.
