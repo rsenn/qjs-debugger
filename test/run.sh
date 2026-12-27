@@ -129,6 +129,10 @@ case $out in *"Breakpoint 1, "*"at spin.js:3"*) check attach-running ok ;; *) ch
 rm -f spin.js spin.dbg
 cd "$here/cases" || exit 2
 
+if ! command -v python3 > /dev/null; then echo "skip repl-tty (python3 missing)"
+elif timeout 60 python3 "$here/repl-tty.py" "$interp" > /dev/null; then check repl-tty ok
+else check repl-tty bad "(run: python3 test/repl-tty.py)"; fi
+
 # DAP adapter and server mode
 if timeout 60 qjsm "$here/dap-client.js" "$interp" > /dev/null; then check dap ok; else check dap bad "(run: qjsm test/dap-client.js)"; fi
 if timeout 150 qjsm "$here/dap-features.js" "$interp" > /dev/null; then check dap-features ok; else check dap-features bad "(run: qjsm test/dap-features.js; needs an engine with patches 011 and 012)"; fi

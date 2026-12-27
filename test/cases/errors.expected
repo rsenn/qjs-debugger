@@ -1,5 +1,7 @@
 (qjs-dbg) bogus
 Undefined command: "bogus".  Try "help".
+(qjs-dbg) break nothere.js:3
+No source file named nothere.js.
 (qjs-dbg) print 1
 The program is not being run.
 (qjs-dbg) run

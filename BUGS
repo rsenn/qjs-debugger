@@ -22,14 +22,3 @@
   function does not use is not defined to print (2026-12-25).
 
     function outer() { let count = 100; return () => 2; }   // break in the arrow, print count
-
-- break-unmatched-file (debugger.js:1098): break FILE:LINE with a file name that matches no source of the
-  program is accepted as Breakpoint N and never hits; FILE is only resolved against the working directory
-  (2026-12-27).
-
-    qjs-debugger test/cases/f.js   # break f.js:3, run: the program exits without stopping
-
-- repl-tab-prints-function (qjs-debugger.js): tab completion of a command name in the REPL also prints
-  [Function: print] below the prompt (2026-12-27).
-
-    pri<Tab>

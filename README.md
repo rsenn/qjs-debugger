@@ -216,7 +216,8 @@ terminal:
 `connect` takes `PORT`, `HOST:PORT` or a `ws://` URL and has the commands of
 the REPL, also with `-x`/`--plain` for a batch. The server starts the program,
 so `run`, `start` and `kill` are not available; `continue` leaves the entry.
-File names are resolved by the server, relative to its working directory.
+File names are resolved by the server, relative to its working directory, or
+by the end of the path of one of the program's sources.
 `quit` only disconnects: the program and the breakpoints stay, and a later
 client or the browser finds them. ^C asks the running program to pause, a
 second ^C leaves the client. A pause (or a new breakpoint) sent while the

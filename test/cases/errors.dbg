@@ -1,4 +1,5 @@
 bogus
+break nothere.js:3
 print 1
 run
 quit

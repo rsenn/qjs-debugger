@@ -1,10 +1,10 @@
-(qjs-dbg) break sub/helper.js:3
+(qjs-dbg) break helper.js:3
 Breakpoint 1 at ./sub/helper.js:3
 (qjs-dbg) break ./sub/helper.js:2
 Breakpoint 2 at ./sub/helper.js:2
 (qjs-dbg) info breakpoints
 Num     Type           What
-1       breakpoint     ./sub/helper.js:3 (sub/helper.js:3)
+1       breakpoint     ./sub/helper.js:3 (helper.js:3)
 2       breakpoint     ./sub/helper.js:2 (./sub/helper.js:2)
 (qjs-dbg) run
 Starting program: qjsm import-break.js

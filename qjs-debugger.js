@@ -180,6 +180,8 @@ async function StartBatch(dbg, { source = '-', json = false, strict = false, tim
 function StartREPL(dbg) {
   const repl = (globalThis.repl = new REPL(undefined, false));
   repl.ps1 = '(qjs-dbg) ';
+  /* it would run the command line as JavaScript, here in the debugger */
+  repl.preview = false;
   repl.historyLoad(null);
 
   const { log } = console;

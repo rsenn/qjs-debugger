@@ -1,4 +1,4 @@
-break sub/helper.js:3
+break helper.js:3
 break ./sub/helper.js:2
 info breakpoints
 run

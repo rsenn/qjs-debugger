@@ -1,5 +1,17 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* debugger.js (Debugger.engineName, Debugger.resolveLocation): 'break
+	FILE:LINE' finds a source of the program by the end of its path, and
+	says so when there is none or several, instead of setting a breakpoint
+	that never hits.
+	* test/cases/errors.*, test/cases/import-break.*: New cases.
+
+	* qjs-debugger.js (StartREPL): Switch off the REPL's result preview, it
+	ran command names as JavaScript and showed the value below the line.
+	* test/repl-tty.py: New.
+	* test/run.sh: Run it.
+	* BUGS: Remove break-unmatched-file and repl-tab-prints-function.
+
 	* BUGS: Remove pause-idle-debuggee and serve-port-busy, fixed in
 	quickjs 2fff3cb and 9e8c4b8.
 	* README.md: A blocked program pauses when the call returns.

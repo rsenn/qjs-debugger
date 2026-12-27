@@ -1096,17 +1096,38 @@ export class Debugger {
   /* the engine names the entry script as given on its command line but
      imported modules by absolute path, and matches breakpoint files
      verbatim: `lib/a.js` has to become `/cwd/lib/a.js` unless it is the
-     program or a file already seen in a stack frame */
+     program or a file already seen in a stack frame. A name that is not a
+     file here stands for the one source of the program ending in it */
   engineName(file) {
-    if(file == this.program || this.stack.some(f => f.filename == file) || !exists(file)) return file;
+    if(file == this.program || this.stack.some(f => f.filename == file)) return file;
+    if(!exists(file)) {
+      const [match, ...others] = this.#sourcesNamed(file);
+      if(!match || others.length) return file;
+      file = match;
+    }
     if(this.program && resolve(file) == resolve(this.program)) return this.program;
     return isAbsolute(file) ? file : resolve(file);
+  }
+
+  /* the program's sources whose path ends in `name` */
+  #sourcesNamed(name) {
+    const tail = '/' + name.replace(/^(\.\/)+/, '');
+    return this.#sourceFiles().filter(f => resolve(f).endsWith(tail));
   }
 
   resolveLocation(spec) {
     let m;
 
-    if((m = spec.match(/^(.+):(\d+)$/))) return { file: this.engineName(m[1]), line: +m[2] };
+    if((m = spec.match(/^(.+):(\d+)$/))) {
+      const file = this.engineName(m[1]);
+
+      /* without the program's sources at hand, any name may be right */
+      if(!exists(file) && !this.attached && exists(this.program ?? '') && !this.stack.some(f => f.filename == file)) {
+        const matches = this.#sourcesNamed(m[1]);
+        throw new Error(matches.length ? `"${m[1]}" is ambiguous: ${matches.join(', ')}` : `No source file named ${m[1]}.`);
+      }
+      return { file, line: +m[2] };
+    }
 
     if(/^\d+$/.test(spec)) {
       const file = this.stack[this.currentFrame]?.filename ?? this.program;
