@@ -107,7 +107,7 @@ osSetTimeout(() => {
   console.log('FAIL timeout');
   child.kill();
   exit(1);
-}, 100000);
+}, 130000);
 
 
 /* run one launch: configure(), then continue through every stop, collecting `i` and the reason */
@@ -389,6 +389,60 @@ check('stepIn with targetId enters the second callee', tg?.stepReason == 'stepIn
   check('next by instruction steps over a call', over.reason == 'step' && over.name == 'main' && over.pc == after, JSON.stringify([over, after]));
   await request('disconnect');
   child.kill();
+}
+
+/* attached with nothing set: full speed (quickjs patch 025), and pause and breakpoints reach a running program */
+{
+  const running = join(here, 'cases', 'running.js');
+  const elapsed = () => +outputs.map(o => o.output).join('').match(/loop ms (\d+)/)?.[1];
+  const sleep = ms => new Promise(resolve => osSetTimeout(resolve, ms));
+  const launch = async (file, args = {}) => {
+    start();
+    outputs.length = 0;
+    await request('initialize', { adapterID: 'qjs', linesStartAt1: true, columnsStartAt1: true });
+    await request('launch', { program: file, interpreter, stopOnEntry: false, ...args });
+    await waitEvent('initialized');
+    await request('configurationDone');
+  };
+  const top = async threadId => (await request('stackTrace', { threadId })).body.stackFrames[0];
+  const pause = async () => {
+    const t = Date.now();
+    await request('pause', { threadId: 1 });
+    const e = await waitEvent('stopped');
+    return { reason: e.body.reason, threadId: e.body.threadId, ms: Date.now() - t };
+  };
+
+  await launch(running);
+  for(let n = 0; n < 150 && !(elapsed() >= 0); n++) await sleep(100);
+  const attached = elapsed();
+  let p = await pause();
+  check('pause in a running loop', p.reason == 'pause' && p.ms < 1000, JSON.stringify(p));
+  await request('continue', { threadId: p.threadId });
+  await request('setBreakpoints', { source: { path: running }, breakpoints: [{ line: 13 }] });
+  const hit = await waitEvent('stopped');
+  const at = await top(hit.body.threadId);
+  check('breakpoint added while running', hit.body.reason == 'breakpoint' && at.line == 13, JSON.stringify([hit.body, at]));
+  await request('setBreakpoints', { source: { path: running }, breakpoints: [] });
+  await request('continue', { threadId: hit.body.threadId });
+  await sleep(200);
+  p = await pause();
+  check('pause after the breakpoint was removed', p.reason == 'pause' && p.ms < 1000, JSON.stringify(p));
+  await request('disconnect');
+  child.kill();
+
+  await launch(join(here, 'cases', 'timers.js'));
+  await sleep(500);
+  p = await pause();
+  check('pause between timer callbacks', p.reason == 'pause' && p.ms < 1000, JSON.stringify(p));
+  await request('disconnect');
+  child.kill();
+
+  /* the same loop without a debugger: checking every opcode is more than 10 times slower */
+  const std = await import('std');
+  const f = std.popen(`${interpreter} '${running}' & sleep 10; kill $!`, 'r');
+  const plain = +f.readAsString().match(/loop ms (\d+)/)?.[1];
+  f.close();
+  check('attached with nothing set runs at about full speed', attached < plain * 4 + 100, JSON.stringify({ attached, plain }));
 }
 
 exit(failures ? 1 : 0);

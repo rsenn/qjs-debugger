@@ -1,5 +1,9 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* test/dap-features.js, test/cases/running.js, test/cases/timers.js:
+	New cases: pause and breakpoints reach a running program, and an
+	attached program runs at about full speed (quickjs patch 025).
+
 	* CLAUDE.md: test, re-install, commit and push after every task or fix.
 	A test goes into the file that already covers its facility.
 
