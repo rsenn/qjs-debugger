@@ -9,7 +9,7 @@ continues to it, evaluates `a + b` and lets the program finish.
 A second server on the next port is then driven by `qjs-debugger connect`.
 Exit status 0 when every check passed.
 """
-import asyncio, json, os, subprocess, sys, time
+import asyncio, json, os, subprocess, sys, tempfile, time
 
 import websockets
 
@@ -129,8 +129,13 @@ def cli():
 def startup():
     """--host, and a command that arrives before the program entry is reached"""
     debugger = ['qjsm', os.path.join(here, '..', 'qjs-debugger.js')]
-    for host in ['0.0.0.0', '127.0.0.2']:
-        server = subprocess.Popen(debugger + ['-m', 'server', '-p', str(port - 4), '--host', host, '-i', interpreter, program],
+    # an interpreter that is late: the first command comes before the engine
+    late = tempfile.NamedTemporaryFile('w', suffix='.sh', delete=False)
+    late.write('#!/bin/sh\nsleep 2\nexec %s "$@"\n' % interpreter)
+    late.close()
+    os.chmod(late.name, 0o755)
+    for host, run_by in [('0.0.0.0', interpreter), ('127.0.0.2', late.name)]:
+        server = subprocess.Popen(debugger + ['-m', 'server', '-p', str(port - 4), '--host', host, '-i', run_by, program],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         address = '127.0.0.2:%d' % (port - 4)
         try:
@@ -144,6 +149,7 @@ def startup():
         finally:
             server.kill()
             server.wait()
+    os.unlink(late.name)
 
 
 try:

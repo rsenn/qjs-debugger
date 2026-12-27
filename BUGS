@@ -1,0 +1,4 @@
+- server-connect-hang-once (test/server-client.py:129): one run of the startup cases hung for 30s in connect
+  --plain to 127.0.0.2 (2026-12-27); not reproduced in 12 further test runs and 60 server starts, cause unknown.
+
+    python3 test/server-client.py qjsm   # FAIL session TimeoutExpired(... connect 127.0.0.2:8993 --plain, 30)

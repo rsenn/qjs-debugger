@@ -389,8 +389,10 @@ async function StartServer(dbg, { port = 8998, host = '127.0.0.1', logFile = nul
     });
 
   /* a command run while adopt() looks for the program entry would move the
-     program or stop it elsewhere: they wait until it is done */
-  let entry = null;
+     program or stop it elsewhere, and before the engine has connected there is
+     no program yet: they wait until the entry is reached */
+  let enter;
+  const entry = new Promise(resolve => (enter = resolve));
 
   dbg.onEvent = kind => {
     running = kind == 'running';
@@ -419,12 +421,10 @@ async function StartServer(dbg, { port = 8998, host = '127.0.0.1', logFile = nul
 
   const attach = connection => {
     const session = adapter.attachEngine(connection);
-    entry = new Promise(enter => {
-      dbg.adopt(session, { runToMain: !dbg.attached, onEntry: enter }).then(
-        () => (enter(), publishBreakpoints()),
-        err => (enter(), dbg.print(`adopt: ${err?.message ?? err}`)),
-      );
-    });
+    dbg.adopt(session, { runToMain: !dbg.attached, onEntry: enter }).then(
+      () => (enter(), publishBreakpoints()),
+      err => (enter(), dbg.print(`adopt: ${err?.message ?? err}`)),
+    );
   };
 
   const browserConnector = LWSConnector(adapter, { mode: 'browser', name: 'browser' });

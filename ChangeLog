@@ -1,5 +1,9 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* qjs-debugger.js (StartServer): Commands of a client also wait when
+	they come before the engine has connected.
+	* test/server-client.py (startup): Delay the interpreter in one case.
+
 	* test/cases/outer-eval.*: New case (quickjs patch 033).
 	* test/cases/module-scope.expected: The unused variable is found now.
 	* test/cases/scopes.expected: The closure listing holds it too.
