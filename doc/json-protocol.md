@@ -86,6 +86,7 @@ Result payloads by command:
 | `info functions [TEXT]` | `functions: [{ name, file, line }]` |
 | `search` | `matches: [{ file, line, text }]`, `total` |
 | `info source` | `file`, `line`, `lines`, `program`, `sources` |
+| `info sources` | `sources` |
 | `info program` | `program`, `state`, `pid`, `exitCode` |
 | `echo` | `text` |
 

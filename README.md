@@ -11,7 +11,7 @@ drive the engine's built-in debugger protocol over a pluggable transport.
   `main()`, falls back to the first top-level statement), `starti`,
   `continue`, `next`, `step`, `finish`, `backtrace`/`frame`/`up`/`down`,
   `print`, `display`/`undisplay` (watches), `info
-  breakpoints|locals|closure|globals|functions|stack|frame|display`, `list`, `search`, `catch`, `kill`,
+  breakpoints|locals|closure|globals|functions|stack|frame|display|sources`, `list`, `search`, `catch`, `kill`,
   `set args`, `set var`, `tbreak`, `trace LOC [if EXPR] [-- TEXT]` (a tracepoint: prints and keeps running), `break … if EXPR`, `watch`, `until`, `eval`, `call`,
   `enable`, `disable`, `ignore`, `echo`, `info source|program`, `file`, `--args` on the command line, empty line repeats the
   last stepping command, unique-prefix command matching and the usual

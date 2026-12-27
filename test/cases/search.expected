@@ -9,6 +9,9 @@ search-lib.js:1	export class Shape {
 search-lib.js:3	static unit() { return new Shape(); }
 (qjs-dbg) search nothing-here
 "nothing-here" not found.
+(qjs-dbg) info sources
+search.js
+search-lib.js
 (qjs-dbg) info functions
 File search.js:
 2	outer

@@ -277,7 +277,7 @@ export class Debugger {
     undisplay: ['cmdUndisplay', 'undisplay [NUM...] -- remove auto-display expressions', false],
     list: ['cmdList', 'list [LOCATION] -- show source (l)', true],
     search: ['cmdSearch', 'search TEXT -- lines containing TEXT in the program and its imports; ignores case unless TEXT has capitals'],
-    info: ['cmdInfo', 'info breakpoints|locals|closure|globals [all]|functions [TEXT]|frame|stack|display|source|program -- closure: variables the function captures; globals: those the program defined (all: built-ins too); functions: those of the sources, whose name contains TEXT', false],
+    info: ['cmdInfo', 'info breakpoints|locals|closure|globals [all]|functions [TEXT]|frame|stack|display|source|sources|program -- closure: variables the function captures; globals: those the program defined (all: built-ins too); functions: those of the sources, whose name contains TEXT', false],
     set: ['cmdSet', 'set args ARG... | set var NAME=EXPR -- set program arguments or a variable', false],
     interrupt: ['cmdInterrupt', 'interrupt -- pause the running program', false],
     kill: ['cmdKill', 'kill -- kill the debugged program', false],
@@ -338,7 +338,7 @@ export class Debugger {
 
   /* what Tab offers after a command */
   static subcommands = {
-    info: ['breakpoints', 'locals', 'closure', 'globals', 'variables', 'functions', 'frame', 'stack', 'display', 'source', 'program', 'args', 'watchpoints'],
+    info: ['breakpoints', 'locals', 'closure', 'globals', 'variables', 'functions', 'frame', 'stack', 'display', 'source', 'sources', 'program', 'args', 'watchpoints'],
     set: ['args', 'var'],
     catch: ['throw', 'off'],
   };
@@ -1981,6 +1981,11 @@ export class Debugger {
       if(lines) this.print(`Contains ${lines.length} line${lines.length == 1 ? '' : 's'}.`);
       this.print(`Program: ${this.program ?? '(none)'}`);
       return { file, line: f?.line ?? null, lines: lines?.length ?? null, program: this.program, sources: this.sourceFiles() };
+    } else if(is('sources')) {
+      const sources = this.sourceFiles();
+      if(!sources.length) this.print('No source files.');
+      for(const file of sources) this.print(file);
+      return { sources };
     } else if(is('program')) {
       const state = this.session ? (this.stack.length ? 'stopped' : 'running') : 'not running';
       this.print(`Program ${this.program ?? '(none)'}: ${state}${this.child?.pid ? `, process ${this.child.pid}` : ''}.`);
@@ -1988,7 +1993,7 @@ export class Debugger {
       return { program: this.program, state: this.session ? (this.stack.length ? 'stopped' : 'running') : 'exited', pid: this.child?.pid ?? null, exitCode: this.exitCode };
     }
 
-    this.#fail('Usage: info breakpoints|locals|closure|globals [all]|functions [TEXT]|stack|frame|args|display|source|program');
+    this.#fail('Usage: info breakpoints|locals|closure|globals [all]|functions [TEXT]|stack|frame|args|display|source|sources|program');
   }
 
   /* smartcase substring test, as the gui's Ctrl-F: capitals make it case-sensitive */

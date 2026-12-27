@@ -1,5 +1,11 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* debugger.js (Debugger#cmdInfo): New info sources: the program and
+	the files it imports.
+	* doc/json-protocol.md, README.md: document it.
+
+	* test/cases/search.*: cover it.
+
 	* debugger.js (Debugger#cmdSearch, Debugger#infoFunctions,
 	Debugger.matcher): New commands search TEXT and info functions [TEXT],
 	over the program and its imports; functions come from gui/outline.js.
