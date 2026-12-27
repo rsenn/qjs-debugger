@@ -1,0 +1,29 @@
+(qjs-dbg) search area
+search.js:3	function innerArea() { return twice(Shape.unit().area()); }
+search.js:4	return innerArea();
+search-lib.js:2	area() { return 0; }
+(qjs-dbg) search Shape
+search.js:1	import { Shape, twice } from './search-lib.js';
+search.js:3	function innerArea() { return twice(Shape.unit().area()); }
+search-lib.js:1	export class Shape {
+search-lib.js:3	static unit() { return new Shape(); }
+(qjs-dbg) search nothing-here
+"nothing-here" not found.
+(qjs-dbg) info functions
+File search.js:
+2	outer
+3	outer:innerArea
+File search-lib.js:
+2	Shape:area
+3	Shape:unit
+5	twice
+(qjs-dbg) info functions area
+File search.js:
+3	outer:innerArea
+File search-lib.js:
+2	Shape:area
+(qjs-dbg) se args 1
+(qjs-dbg) info args
+Argument list to give program when started is "1".
+(qjs-dbg) search
+Argument required (text to search for).

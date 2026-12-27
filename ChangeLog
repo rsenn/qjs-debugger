@@ -1,5 +1,13 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* debugger.js (Debugger#cmdSearch, Debugger#infoFunctions,
+	Debugger.matcher): New commands search TEXT and info functions [TEXT],
+	over the program and its imports; functions come from gui/outline.js.
+	Alias se keeps meaning set.
+	* doc/json-protocol.md, README.md: document them.
+
+	* test/cases/search.*: New test.
+
 	* debugger.js (Debugger#cmdInfo): New info closure and info globals
 	[all] (also info variables).  globals leaves out the built-ins of qjs
 	and qjsm unless all is given.

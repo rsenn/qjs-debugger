@@ -26,6 +26,7 @@ import { exit, out as stdout } from 'std';
 import { TextDecoder } from 'textcode';
 import inspect from 'inspect';
 import process from 'process';
+import { outline } from './gui/outline.js';
 import { EngineConnection, OwnAddress, StartEngine } from './engine-connection.js';
 import { SocketTransport } from './transport.js';
 
@@ -226,6 +227,7 @@ export class Debugger {
     cont: 'continue',
     n: 'next',
     s: 'step',
+    se: 'set',
     fin: 'finish',
     bt: 'backtrace',
     where: 'backtrace',
@@ -274,7 +276,8 @@ export class Debugger {
     display: ['cmdDisplay', 'display [EXPR] -- print EXPR at every stop; alone: print all displays', false],
     undisplay: ['cmdUndisplay', 'undisplay [NUM...] -- remove auto-display expressions', false],
     list: ['cmdList', 'list [LOCATION] -- show source (l)', true],
-    info: ['cmdInfo', 'info breakpoints|locals|closure|globals [all]|frame|stack|display|source|program -- closure: variables the function captures; globals: those the program defined (all: built-ins too)', false],
+    search: ['cmdSearch', 'search TEXT -- lines containing TEXT in the program and its imports; ignores case unless TEXT has capitals'],
+    info: ['cmdInfo', 'info breakpoints|locals|closure|globals [all]|functions [TEXT]|frame|stack|display|source|program -- closure: variables the function captures; globals: those the program defined (all: built-ins too); functions: those of the sources, whose name contains TEXT', false],
     set: ['cmdSet', 'set args ARG... | set var NAME=EXPR -- set program arguments or a variable', false],
     interrupt: ['cmdInterrupt', 'interrupt -- pause the running program', false],
     kill: ['cmdKill', 'kill -- kill the debugged program', false],
@@ -335,7 +338,7 @@ export class Debugger {
 
   /* what Tab offers after a command */
   static subcommands = {
-    info: ['breakpoints', 'locals', 'closure', 'globals', 'variables', 'frame', 'stack', 'display', 'source', 'program', 'args', 'watchpoints'],
+    info: ['breakpoints', 'locals', 'closure', 'globals', 'variables', 'functions', 'frame', 'stack', 'display', 'source', 'program', 'args', 'watchpoints'],
     set: ['args', 'var'],
     catch: ['throw', 'off'],
   };
@@ -1964,6 +1967,8 @@ export class Debugger {
       this.print('Num Expression');
       for(const d of this.displays) this.print(`${String(d.num).padEnd(4)}${d.expr}`);
       return { displays: this.displays.map(d => ({ num: d.num, expr: d.expr })) };
+    } else if(is('functions')) {
+      return this.#infoFunctions(arg.replace(/^\S+\s*/, ''));
     } else if(is('source')) {
       const f = this.stack[this.currentFrame];
       const file = f?.filename ?? this.listFile ?? this.program;
@@ -1983,7 +1988,46 @@ export class Debugger {
       return { program: this.program, state: this.session ? (this.stack.length ? 'stopped' : 'running') : 'exited', pid: this.child?.pid ?? null, exitCode: this.exitCode };
     }
 
-    this.#fail('Usage: info breakpoints|locals|closure|globals [all]|stack|frame|args|display|source|program');
+    this.#fail('Usage: info breakpoints|locals|closure|globals [all]|functions [TEXT]|stack|frame|args|display|source|program');
+  }
+
+  /* smartcase substring test, as the gui's Ctrl-F: capitals make it case-sensitive */
+  static matcher(query) {
+    return query == query.toLowerCase() ? text => text.toLowerCase().includes(query) : text => text.includes(query);
+  }
+
+  #infoFunctions(query) {
+    const matches = Debugger.matcher(query);
+    const functions = [];
+
+    for(const file of this.#sourceFiles()) {
+      const lines = this.#sourceLines(file);
+      if(!lines) continue;
+
+      const found = outline(lines.join('\n')).filter(f => f.kind == 'function' && matches(f.label));
+
+      if(found.length) this.print(`File ${file}:`);
+      for(const f of found) this.print(`${f.line}\t${f.label}`);
+      functions.push(...found.map(f => ({ name: f.label, file, line: f.line })));
+    }
+
+    if(!functions.length) this.print(query ? `No functions match "${query}".` : 'No functions.');
+    return { functions };
+  }
+
+  cmdSearch(arg) {
+    if(!arg) return this.#fail('Argument required (text to search for).');
+
+    const matches = Debugger.matcher(arg);
+    const found = [];
+
+    for(const file of this.#sourceFiles()) this.#sourceLines(file)?.forEach((text, i) => matches(text) && found.push({ file, line: i + 1, text }));
+
+    for(const m of found.slice(0, 200)) this.print(`${m.file}:${m.line}\t${m.text.trim()}`);
+    if(found.length > 200) this.print(`... ${found.length - 200} more matches`);
+    if(!found.length) this.print(`"${arg}" not found.`);
+
+    return { matches: found.slice(0, 200), total: found.length };
   }
 
   async cmdSet(arg) {

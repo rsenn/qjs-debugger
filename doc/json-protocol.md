@@ -83,6 +83,8 @@ Result payloads by command:
 | `info locals` | `locals` |
 | `info closure` | `closure` |
 | `info globals [all]` | `globals` |
+| `info functions [TEXT]` | `functions: [{ name, file, line }]` |
+| `search` | `matches: [{ file, line, text }]`, `total` |
 | `info source` | `file`, `line`, `lines`, `program`, `sources` |
 | `info program` | `program`, `state`, `pid`, `exitCode` |
 | `echo` | `text` |
