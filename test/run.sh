@@ -82,6 +82,20 @@ wait
 grep -q '^\$1 = 20' "$here/attach2.out" && grep -q 'f () at f.js:3' "$here/attach2.out" && check attach-connect ok || check attach-connect bad "(see test/attach2.out)"
 rm -f "$here/attach.dbg" "$here/attach1.out" "$here/attach2.out"
 
+# an address that cannot be used is reported, the program runs on (quickjs patch 027)
+cd "$here/cases" || exit 2
+QUICKJS_DEBUG_LISTEN_ADDRESS=127.0.0.1:9933 "$interp" f.js > /dev/null 2>&1 &
+target=$!
+sleep 1
+out=$(QUICKJS_DEBUG_LISTEN_ADDRESS=127.0.0.1:9933 timeout 20 "$interp" -e 'console.log("ran")' 2>&1)
+st=$?
+kill "$target" 2>/dev/null
+wait "$target" 2>/dev/null
+case $st:$out in 0:*"cannot listen on 127.0.0.1:9933"*ran*) check attach-port-busy ok ;; *) check attach-port-busy bad "($st $out)" ;; esac
+out=$(QUICKJS_DEBUG_ADDRESS=127.0.0.1:1 timeout 20 "$interp" -e 'console.log("ran")' 2>&1)
+st=$?
+case $st:$out in 0:*"cannot connect to 127.0.0.1:1"*ran*) check attach-unreachable ok ;; *) check attach-unreachable bad "($st $out)" ;; esac
+
 # attach by pid: signal a process, find its new listener, connect (a stand-in target; the real
 # runtime needs the quickjs patch 010-sigusr1-ephemeral-port). Refuses a pid without a handler.
 printf 'quit\n' > "$here/pid.dbg"

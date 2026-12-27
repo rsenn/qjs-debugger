@@ -1,5 +1,8 @@
 2026-12-27  Roman Senn  <roman.l.senn@gmail.com>
 
+	* test/run.sh: New checks: a listen address in use and an unreachable
+	debugger address are reported and the program runs (quickjs patch 027).
+
 	* test/dap-features.js, test/cases/waiting.js: New cases: pause and a
 	breakpoint reach a program that waits in native calls (quickjs patch
 	026).
